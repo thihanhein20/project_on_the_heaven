@@ -45,6 +45,14 @@ export async function migrate(): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS latency_checks_db_time
       ON latency_checks (database_id, checked_at DESC);
+
+    CREATE TABLE IF NOT EXISTS buckets (
+      id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      name       text NOT NULL UNIQUE,
+      key_enc    text NOT NULL,
+      public     boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
   `);
 }
 
@@ -194,4 +202,49 @@ export async function recentFailures(databaseId: string, limit = 10) {
     [databaseId, limit],
   );
   return rows.map((r) => ({ checkedAt: r.checked_at as Date, error: r.error as string | null }));
+}
+
+// ---------- storage buckets ----------
+
+export interface BucketRecord {
+  id: string;
+  name: string;
+  keyEnc: string;
+  public: boolean;
+  createdAt: Date;
+}
+
+function toBucket(row: any): BucketRecord {
+  return { id: row.id, name: row.name, keyEnc: row.key_enc, public: row.public, createdAt: row.created_at };
+}
+
+export async function listBuckets(): Promise<BucketRecord[]> {
+  const { rows } = await meta.query("SELECT * FROM buckets ORDER BY created_at");
+  return rows.map(toBucket);
+}
+
+export async function getBucket(name: string): Promise<BucketRecord | null> {
+  const { rows } = await meta.query("SELECT * FROM buckets WHERE name = $1", [name]);
+  return rows[0] ? toBucket(rows[0]) : null;
+}
+
+export async function insertBucket(name: string, keyEnc: string, isPublic: boolean): Promise<BucketRecord> {
+  const { rows } = await meta.query(
+    "INSERT INTO buckets (name, key_enc, public) VALUES ($1, $2, $3) RETURNING *",
+    [name, keyEnc, isPublic],
+  );
+  return toBucket(rows[0]);
+}
+
+export async function updateBucket(name: string, patch: { public?: boolean; keyEnc?: string }): Promise<BucketRecord | null> {
+  const { rows } = await meta.query(
+    `UPDATE buckets SET public = COALESCE($2, public), key_enc = COALESCE($3, key_enc)
+     WHERE name = $1 RETURNING *`,
+    [name, patch.public ?? null, patch.keyEnc ?? null],
+  );
+  return rows[0] ? toBucket(rows[0]) : null;
+}
+
+export async function deleteBucketRecord(name: string): Promise<void> {
+  await meta.query("DELETE FROM buckets WHERE name = $1", [name]);
 }

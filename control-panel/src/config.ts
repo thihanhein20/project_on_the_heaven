@@ -45,6 +45,12 @@ export const config = {
   publicPostgresPort: int("PUBLIC_POSTGRES_PORT", 5432),
   publicMongoPort: int("PUBLIC_MONGO_PORT", 27017),
 
+  storage: {
+    /** Where bucket folders live on disk (a Docker volume in production). */
+    root: process.env.STORAGE_ROOT ?? "/data/files",
+    maxUploadBytes: int("MAX_UPLOAD_MB", 500) * 1024 * 1024,
+  },
+
   checkIntervalSeconds: int("CHECK_INTERVAL_SECONDS", 30),
   checkTimeoutMs: int("CHECK_TIMEOUT_MS", 5000),
   retentionDays: int("RETENTION_DAYS", 14),

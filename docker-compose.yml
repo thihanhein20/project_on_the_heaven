@@ -1,6 +1,6 @@
 # Heaven: personal database platform.
 #   docker compose up -d          start everything
-#   docker compose logs -f panel  watch the control panel / latency monitor
+#   docker compose logs -f panel  watch the control panel / latency monitor / file storage
 #
 # Settings come from .env (create it with ./scripts/init-env.sh).
 
@@ -106,6 +106,10 @@ services:
       PUBLIC_MONGO_PORT: ${PUBLIC_MONGO_PORT:-27017}
       CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-30}
       RETENTION_DAYS: ${RETENTION_DAYS:-14}
+      STORAGE_ROOT: /data/files
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes:
+      - files:/data/files
     ports:
       # Only on the server itself; reach it through Caddy (HTTPS) or an SSH tunnel.
       - "127.0.0.1:8080:8080"
@@ -129,6 +133,7 @@ services:
 volumes:
   pgdata:
   mongodata:
+  files:
   certs:
   caddy_data:
   caddy_config:

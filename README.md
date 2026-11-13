@@ -6,13 +6,18 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **PostgreSQL 17** and **MongoDB 8** servers
 - **Control panel** (web dashboard + API): create a database with one click. Each one gets its
   own user and password and can't see any other app's data.
+- **File storage**: a Google-Drive-style file browser plus an upload/download API. Each project
+  gets its own **bucket** (folder space) with its own API key. Your apps upload a file and save
+  the returned path in their database.
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
-- **Backups**: `scripts/backup.sh` dumps everything; `scripts/restore.sh` restores it
+- **Backups**: `scripts/backup.sh` dumps all databases and files; `scripts/restore.sh` restores them
 
 ```
- your apps ──(connection string)──▶ Postgres / MongoDB ◀──(ping every 30s)── control panel ◀── you (browser)
+ your apps ──(connection string)──▶ Postgres / MongoDB ◀──(ping every 30s)──┐
+     │                                                                      control panel ◀── you (browser)
+     └──(HTTPS + bucket API key)──▶ /storage/<bucket>/<path>  (files on disk) ┘
 ```
 
 ## Quick start (local)
@@ -70,6 +75,47 @@ networks:
     external: true
 ```
 
+## File storage
+
+In the dashboard's **Storage** tab, create a bucket per project (for example `blog-uploads`).
+Inside it you can make folders, upload by button or drag and drop, download, rename, delete,
+and copy a file's path or link. Each bucket has:
+
+- an **API key** (`hvn_...`) that your app's server sends as `Authorization: Bearer <key>`.
+  One key only works for its own bucket.
+- a visibility setting:
+  - **Private** (default): downloading needs the key, or a **temporary signed link** you create
+    for a set time (for example 1 hour).
+  - **Public**: anyone with a file's URL can download it, which suits images on a website.
+    Listing and uploading still need the key.
+
+**The pattern for your apps:** upload, then store the returned `path` in your database.
+
+```js
+const BUCKET = "blog-uploads";
+const auth = { Authorization: `Bearer ${process.env.HEAVEN_KEY}` };
+
+// Upload (PUT the raw bytes to the path you want)
+const res = await fetch(`${process.env.HEAVEN_URL}/storage/${BUCKET}/${encodeURI(`avatars/${user.id}.png`)}`, {
+  method: "PUT", headers: auth, body: fileBuffer,
+});
+const { path } = await res.json();                       // "avatars/42.png"
+await db.query("update users set avatar_path = $1 where id = $2", [path, user.id]);
+
+// Show it later. Public bucket: build the URL. Private bucket: get a temporary link.
+const { url } = await fetch(`${process.env.HEAVEN_URL}/storage/${BUCKET}/sign`, {
+  method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+  body: JSON.stringify({ path: user.avatar_path, expiresIn: 3600 }),
+}).then((r) => r.json());
+```
+
+Keep the API key on your server. Never put it in browser or mobile app code. If a browser needs
+to upload, send the file to your own backend first, which then forwards it to Heaven.
+
+Files are stored on the droplet's disk in the `heaven_files` Docker volume. Uploads are written
+to a temporary file and then moved into place, so a failed upload never leaves half a file.
+The maximum size per file is `MAX_UPLOAD_MB` (default 500).
+
 ## How it's put together
 
 | Path | What |
@@ -77,6 +123,7 @@ networks:
 | `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `panel`, `caddy` |
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |
+| `control-panel/src/storage*.ts` | File storage: safe path handling, upload/download, signed links, bucket API |
 | `control-panel/public/` | Dashboard (plain HTML/CSS/JS, no build step) |
 | `scripts/` | `init-env.sh`, `backup.sh`, `restore.sh` |
 
@@ -95,8 +142,10 @@ travel time to your apps. Results are kept for `RETENTION_DAYS` (default 14).
 
 ## API
 
-Everything the dashboard does is available over HTTP. Scripts can authenticate with
-`Authorization: Bearer <ADMIN_PASSWORD>`.
+Everything the dashboard does is available over HTTP. Admin endpoints (`/api/...`) accept the
+dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
+
+**Databases**
 
 | Method | Path | |
 |---|---|---|
@@ -107,6 +156,30 @@ Everything the dashboard does is available over HTTP. Scripts can authenticate w
 | `POST` | `/api/databases/:id/check` | Run a check now |
 | `DELETE` | `/api/databases/:id` | Body `{"confirm": "<name>"}`; drops the database and its user |
 | `GET` | `/healthz` | Liveness |
+
+**Buckets (admin)**
+
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/buckets` | List with file count and size |
+| `POST` | `/api/buckets` | `{"name": "blog-uploads", "public": false}`; returns the API key |
+| `GET` | `/api/buckets/:name` | Details including API key |
+| `PATCH` | `/api/buckets/:name` | `{"public": true}` |
+| `POST` | `/api/buckets/:name/rotate-key` | New API key (old one stops working) |
+| `DELETE` | `/api/buckets/:name` | Body `{"confirm": "<name>"}`; deletes the bucket and **all its files** |
+
+**Files** (use the bucket's API key)
+
+| Method | Path | |
+|---|---|---|
+| `PUT` | `/storage/:bucket/<path>` | Upload raw bytes to that exact path (replaces; `?overwrite=false` to refuse) |
+| `POST` | `/storage/:bucket/upload?folder=<path>` | Multipart upload (field `file`, several allowed); existing names become `name (1).ext` |
+| `GET` | `/storage/:bucket/<path>` | Download (`?download=1` forces "save as"); supports `Range` |
+| `GET` | `/storage/:bucket?prefix=<folder>` | List a folder: `folders` and `files` with size, type, date, URL |
+| `POST` | `/storage/:bucket/folders` | `{"path": "images/2026"}` |
+| `POST` | `/storage/:bucket/move` | `{"from": "a.png", "to": "images/a.png"}`; rename or move |
+| `POST` | `/storage/:bucket/sign` | `{"path": "...", "expiresIn": 3600}`; returns a temporary download URL |
+| `DELETE` | `/storage/:bucket/<path>` | Delete a file or empty folder (`?recursive=true` for a full folder) |
 
 ## Development
 

@@ -8,8 +8,8 @@ Takes about 15 minutes.
 - **Size:** at least **2 GB RAM** (Basic, about $12/month). Postgres and MongoDB together need
   the memory. Use 4 GB if you'll have many databases or a lot of data.
 - **Authentication:** SSH key
-- Optional but recommended: turn on **Backups** (droplet snapshots) and add a **Volume** if you
-  expect a lot of data.
+- Optional but recommended: turn on **Backups** (droplet snapshots). Uploaded files use the
+  droplet's disk, so add a **Volume** if you'll store a lot of files or data.
 
 ## 2. Install Docker
 
@@ -72,7 +72,7 @@ crontab -e
 15 3 * * * /root/heaven/scripts/backup.sh >> /var/log/heaven-backup.log 2>&1
 ```
 
-Backups land in `/root/heaven/backups/` and the last 7 days are kept. Backups on the same
+Backups (databases **and** stored files) land in `/root/heaven/backups/` and the last 7 days are kept. Backups on the same
 droplet don't protect you if the droplet dies, so also copy them off the server (DigitalOcean
 Spaces, or `rsync` to another machine) or keep droplet Backups on.
 
@@ -86,5 +86,5 @@ git pull
 docker compose up -d --build
 ```
 
-Your data lives in Docker volumes (`heaven_pgdata`, `heaven_mongodata`) and survives updates
+Your data lives in Docker volumes (`heaven_pgdata`, `heaven_mongodata`, `heaven_files`) and survives updates
 and restarts. **Don't run `docker compose down -v`**: `-v` deletes the volumes.

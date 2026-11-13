@@ -1,4 +1,6 @@
-const $ = (id) => document.getElementById(id);
+import { $, api, copyWithFeedback, esc, onUnauthorized } from "./common.js";
+import { initStorage, showStorage } from "./storage.js";
+
 const SLOW_MS = 100;
 const REFRESH_MS = 15000;
 
@@ -8,25 +10,6 @@ let currentHours = 24;
 let revealed = false;
 
 // ---------- helpers ----------
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: options.body ? { "Content-Type": "application/json" } : {},
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
-  if (res.status === 401 && path !== "/api/login") {
-    showLogin();
-    throw new Error("Not logged in");
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
-}
-
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
 const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString());
 const fmtPct = (v) => (v == null ? "–" : `${v >= 99.95 ? 100 : v.toFixed(1)}%`);
 const engineLabel = (e) => (e === "postgres" ? "PostgreSQL" : "MongoDB");
@@ -51,17 +34,36 @@ function showLogin() {
   clearInterval(refreshTimer);
   $("app-view").hidden = true;
   $("login-view").hidden = false;
-  if ($("detail").open) $("detail").close();
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   $("password").focus();
 }
 
 function showApp() {
   $("login-view").hidden = true;
   $("app-view").hidden = false;
-  refresh();
+  route();
   clearInterval(refreshTimer);
   refreshTimer = setInterval(refresh, REFRESH_MS);
 }
+
+// Tabs live in the URL hash: #databases, #storage, #storage/<bucket>/<folder...>
+function route() {
+  const [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
+  const storage = tab === "storage";
+  $("tab-databases").hidden = storage;
+  $("tab-storage").hidden = !storage;
+  document.querySelectorAll(".tabs a").forEach((a) =>
+    a.setAttribute("aria-current", a.getAttribute("href") === `#${storage ? "storage" : "databases"}` ? "page" : "false"),
+  );
+  if (storage) showStorage(rest.map(decodeURIComponent));
+  else refresh();
+}
+
+window.addEventListener("hashchange", () => {
+  if (!$("app-view").hidden) route();
+});
+onUnauthorized(() => showLogin());
+initStorage();
 
 // ---------- sparkline / chart ----------
 function sparkline(points) {
@@ -137,6 +139,7 @@ function niceMax(v) {
 
 // ---------- list ----------
 async function refresh() {
+  if ($("tab-databases").hidden) return;
   let dbs;
   try { dbs = await api("/api/databases"); } catch { return; }
   $("empty").hidden = dbs.length > 0;
@@ -254,10 +257,7 @@ $("d-reveal").addEventListener("click", () => { revealed = !revealed; renderConn
 document.querySelectorAll("[data-copy]").forEach((btn) =>
   btn.addEventListener("click", async () => {
     const key = btn.dataset.copy === "d-ext" ? "external" : "internal";
-    await navigator.clipboard.writeText(current.connection[key]);
-    const old = btn.textContent;
-    btn.textContent = "Copied";
-    setTimeout(() => (btn.textContent = old), 1200);
+    await copyWithFeedback(btn, current.connection[key]);
   }),
 );
 
