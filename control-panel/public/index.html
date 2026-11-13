@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Heaven Databases</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><ellipse cx='16' cy='8' rx='11' ry='4' fill='%234f6bed'/><path d='M5 8v16c0 2.2 4.9 4 11 4s11-1.8 11-4V8c0 2.2-4.9 4-11 4S5 10.2 5 8z' fill='%234f6bed' opacity='.7'/></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Login -->
+  <main id="login-view" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <h1>Heaven</h1>
+      <p class="muted">Your personal database server</p>
+      <label for="password">Admin password</label>
+      <input id="password" type="password" autocomplete="current-password" required autofocus />
+      <button type="submit" class="primary">Log in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand">Heaven <span class="muted">databases</span></div>
+      <button id="logout" class="ghost">Log out</button>
+    </header>
+
+    <main class="container">
+      <section class="panel">
+        <h2>New database</h2>
+        <form id="create-form" class="create-form">
+          <input id="db-name" placeholder="name, e.g. blog_app" pattern="[a-z][a-z0-9_]{1,39}" required
+                 title="2-40 characters: lowercase letters, digits and _, starting with a letter" />
+          <select id="db-engine">
+            <option value="postgres">PostgreSQL</option>
+            <option value="mongo">MongoDB</option>
+          </select>
+          <button type="submit" class="primary">Create</button>
+        </form>
+        <p id="create-error" class="error" role="alert"></p>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>Databases</h2>
+          <span id="refresh-note" class="muted small"></span>
+        </div>
+        <div id="db-list" class="grid"></div>
+        <p id="empty" class="muted" hidden>No databases yet. Create one above.</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Detail drawer -->
+  <dialog id="detail" class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h2 id="d-name"></h2>
+        <span id="d-engine" class="badge"></span>
+        <span id="d-status" class="status"></span>
+      </div>
+      <button class="ghost" data-close>Close</button>
+    </div>
+
+    <div class="stats" id="d-stats"></div>
+
+    <h3>Latency (ms)</h3>
+    <div class="range" id="d-range">
+      <button data-hours="1">1h</button>
+      <button data-hours="24" class="active">24h</button>
+      <button data-hours="168">7d</button>
+      <button id="d-check" class="ghost small-btn">Check now</button>
+    </div>
+    <div id="d-chart" class="chart"></div>
+
+    <h3>Connection strings</h3>
+    <p class="muted small">Put these in your app's <code>.env</code>, e.g. <code>DATABASE_URL=...</code></p>
+    <div class="conn">
+      <label>From the internet (apps hosted elsewhere)</label>
+      <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
+      <label>From the same server (Docker network <code>heaven_net</code>)</label>
+      <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
+      <button id="d-reveal" class="ghost small-btn">Show passwords</button>
+    </div>
+
+    <div id="d-failures"></div>
+
+    <h3 class="danger-title">Danger zone</h3>
+    <form id="delete-form" class="delete-form">
+      <input id="d-confirm" placeholder="type the name to delete" autocomplete="off" />
+      <button type="submit" class="danger">Delete database</button>
+    </form>
+    <p id="d-error" class="error" role="alert"></p>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

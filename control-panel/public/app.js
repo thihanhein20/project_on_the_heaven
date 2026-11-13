@@ -1,0 +1,315 @@
+const $ = (id) => document.getElementById(id);
+const SLOW_MS = 100;
+const REFRESH_MS = 15000;
+
+let refreshTimer = null;
+let current = null; // database open in the drawer
+let currentHours = 24;
+let revealed = false;
+
+// ---------- helpers ----------
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: options.body ? { "Content-Type": "application/json" } : {},
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (res.status === 401 && path !== "/api/login") {
+    showLogin();
+    throw new Error("Not logged in");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString());
+const fmtPct = (v) => (v == null ? "–" : `${v >= 99.95 ? 100 : v.toFixed(1)}%`);
+const engineLabel = (e) => (e === "postgres" ? "PostgreSQL" : "MongoDB");
+
+function statusOf(lat) {
+  if (!lat || lat.lastOk == null) return { cls: "", text: "waiting for first check" };
+  if (!lat.lastOk) return { cls: "down", text: "down" };
+  if (lat.lastLatencyMs >= SLOW_MS) return { cls: "slow", text: "slow" };
+  return { cls: "up", text: "up" };
+}
+
+function ago(date) {
+  if (!date) return "never";
+  const s = Math.round((Date.now() - new Date(date).getTime()) / 1000);
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${Math.round(s / 3600)}h ago`;
+}
+
+// ---------- views ----------
+function showLogin() {
+  clearInterval(refreshTimer);
+  $("app-view").hidden = true;
+  $("login-view").hidden = false;
+  if ($("detail").open) $("detail").close();
+  $("password").focus();
+}
+
+function showApp() {
+  $("login-view").hidden = true;
+  $("app-view").hidden = false;
+  refresh();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(refresh, REFRESH_MS);
+}
+
+// ---------- sparkline / chart ----------
+function sparkline(points) {
+  const vals = points.map((p) => p.avgMs).filter((v) => v != null);
+  if (vals.length < 2) return `<svg class="spark" viewBox="0 0 100 36"></svg>`;
+  const max = Math.max(...vals) * 1.1 || 1;
+  const step = 100 / (points.length - 1);
+  let d = "";
+  points.forEach((p, i) => {
+    if (p.avgMs == null) return;
+    d += `${d ? "L" : "M"}${(i * step).toFixed(2)},${(34 - (p.avgMs / max) * 32).toFixed(2)} `;
+  });
+  return `<svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none">
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function chart(points, hours) {
+  if (!points.length) return `<p class="muted">No data for this period yet.</p>`;
+  // Size the drawing to the real container so text stays readable on phones.
+  const W = Math.max(300, Math.round($("d-chart").clientWidth || 600)), H = 200, L = 44, R = 8, T = 10, B = 24;
+  const end = Date.now();
+  // If there is less history than the selected range, zoom to the data we have.
+  const firstT = new Date(points[0].t).getTime();
+  const start = Math.max(end - hours * 3600 * 1000, Math.min(firstT, end - 5 * 60 * 1000));
+  const x = (t) => L + ((new Date(t).getTime() - start) / (end - start)) * (W - L - R);
+  const vals = points.flatMap((p) => (p.avgMs == null ? [] : [p.avgMs]));
+  const max = niceMax(vals.length ? Math.max(...vals) : 1);
+  const y = (v) => T + (1 - v / max) * (H - T - B);
+
+  let grid = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = (max / 4) * i;
+    grid += `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>
+             <text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmtMs(v)}</text>`;
+  }
+  const fmtT = (t) => new Date(t).toLocaleString([], end - start > 36 * 3600 * 1000 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
+  for (let i = 0; i <= 3; i++) {
+    const t = start + ((end - start) / 3) * i;
+    grid += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 3 ? "end" : "middle"}">${fmtT(t)}</text>`;
+  }
+
+  // Break the line where there is no successful data.
+  let line = "", area = "", dots = "", segStart = null, lastX = null;
+  points.forEach((p, i) => {
+    const isolated = p.avgMs != null && points[i - 1]?.avgMs == null && points[i + 1]?.avgMs == null;
+    if (isolated) dots += `<circle cx="${x(p.t)}" cy="${y(p.avgMs)}" r="2.5" fill="var(--accent)"/>`;
+  });
+  for (const p of points) {
+    if (p.avgMs == null) {
+      if (segStart !== null) area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `;
+      segStart = null;
+      continue;
+    }
+    const px = x(p.t).toFixed(1), py = y(p.avgMs).toFixed(1);
+    if (segStart === null) { line += `M${px},${py} `; area += `M${px},${y(0)} L${px},${py} `; segStart = px; }
+    else { line += `L${px},${py} `; area += `L${px},${py} `; }
+    lastX = px;
+  }
+  if (segStart !== null) area += `L${lastX},${y(0)} L${segStart},${y(0)} Z`;
+
+  const fails = points.filter((p) => p.failures > 0)
+    .map((p) => `<rect class="fail" x="${x(p.t) - 1.5}" y="${T}" width="3" height="${H - T - B}" opacity=".35"><title>${p.failures} failed check(s)</title></rect>`).join("");
+
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency chart (ms)">
+    ${grid}${fails}<path class="area" d="${area}"/><path class="line" d="${line}"/>${dots}</svg>`;
+}
+
+function niceMax(v) {
+  const exp = Math.pow(10, Math.floor(Math.log10(v || 1)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * exp >= v * 1.1) return m * exp;
+  return 10 * exp;
+}
+
+// ---------- list ----------
+async function refresh() {
+  let dbs;
+  try { dbs = await api("/api/databases"); } catch { return; }
+  $("empty").hidden = dbs.length > 0;
+  $("refresh-note").textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every ${REFRESH_MS / 1000}s`;
+
+  const sparks = await Promise.all(
+    dbs.map((db) => api(`/api/databases/${db.id}/latency?hours=1`).then((r) => r.points).catch(() => [])),
+  );
+
+  $("db-list").innerHTML = dbs.map((db, i) => {
+    const lat = db.latency;
+    const st = statusOf(lat);
+    return `<button class="card" data-id="${db.id}">
+      <div class="card-head">
+        <span class="card-name">${esc(db.name)}</span>
+        <span class="badge">${engineLabel(db.engine)}</span>
+      </div>
+      <div class="card-head">
+        <span class="card-latency">${lat?.lastOk ? fmtMs(lat.lastLatencyMs) : "–"} <small>ms</small></span>
+        <span class="status ${st.cls}">${st.text}</span>
+      </div>
+      ${sparkline(sparks[i])}
+      <div class="card-meta">
+        <span>24h avg <b>${fmtMs(lat?.avgMs)}</b> ms</span>
+        <span>p95 <b>${fmtMs(lat?.p95Ms)}</b> ms</span>
+        <span>uptime <b>${fmtPct(lat?.uptimePct)}</b></span>
+      </div>
+    </button>`;
+  }).join("");
+
+  if (current && $("detail").open) loadDetail(current.id);
+}
+
+$("db-list").addEventListener("click", (e) => {
+  const card = e.target.closest(".card");
+  if (card) openDetail(card.dataset.id);
+});
+
+// ---------- detail ----------
+async function openDetail(id) {
+  revealed = false;
+  currentHours = 24;
+  $("d-confirm").value = "";
+  $("d-error").textContent = "";
+  document.querySelectorAll("#d-range [data-hours]").forEach((b) => b.classList.toggle("active", b.dataset.hours === "24"));
+  if (!$("detail").open) $("detail").showModal(); // open first so the chart can measure its width
+  await loadDetail(id);
+}
+
+function mask(url) {
+  return revealed ? url : url.replace(/(:\/\/[^:]+:)[^@]+@/, "$1••••••••@");
+}
+
+async function loadDetail(id) {
+  try {
+    const db = await api(`/api/databases/${id}`);
+    current = db;
+    const lat = db.latency;
+    const st = statusOf(lat);
+    $("d-name").textContent = db.name;
+    $("d-engine").textContent = engineLabel(db.engine);
+    $("d-status").className = `status ${st.cls}`;
+    $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
+    $("d-stats").innerHTML = [
+      ["Now", lat?.lastOk ? `${fmtMs(lat.lastLatencyMs)} ms` : "–"],
+      ["24h avg", `${fmtMs(lat?.avgMs)} ms`],
+      ["24h p95", `${fmtMs(lat?.p95Ms)} ms`],
+      ["24h uptime", fmtPct(lat?.uptimePct)],
+    ].map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
+    renderConn();
+    $("d-failures").innerHTML = db.recentFailures.length
+      ? `<h3>Recent failures</h3><ul class="failures">${db.recentFailures.map((f) =>
+          `<li><time>${new Date(f.checkedAt).toLocaleString()}</time>${esc(f.error)}</li>`).join("")}</ul>`
+      : "";
+    await loadChart();
+  } catch (err) {
+    $("d-error").textContent = err.message;
+  }
+}
+
+function renderConn() {
+  if (!current) return;
+  $("d-ext").textContent = mask(current.connection.external);
+  $("d-int").textContent = mask(current.connection.internal);
+  $("d-reveal").textContent = revealed ? "Hide passwords" : "Show passwords";
+}
+
+async function loadChart() {
+  if (!current) return;
+  const { points } = await api(`/api/databases/${current.id}/latency?hours=${currentHours}`);
+  $("d-chart").innerHTML = chart(points, currentHours);
+}
+
+$("d-range").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-hours]");
+  if (!b) return;
+  currentHours = Number(b.dataset.hours);
+  document.querySelectorAll("#d-range [data-hours]").forEach((x) => x.classList.toggle("active", x === b));
+  loadChart();
+});
+
+$("d-check").addEventListener("click", async () => {
+  if (!current) return;
+  $("d-check").disabled = true;
+  try {
+    await api(`/api/databases/${current.id}/check`, { method: "POST" });
+    await loadDetail(current.id);
+    refresh();
+  } catch (err) { $("d-error").textContent = err.message; }
+  finally { $("d-check").disabled = false; }
+});
+
+$("d-reveal").addEventListener("click", () => { revealed = !revealed; renderConn(); });
+
+document.querySelectorAll("[data-copy]").forEach((btn) =>
+  btn.addEventListener("click", async () => {
+    const key = btn.dataset.copy === "d-ext" ? "external" : "internal";
+    await navigator.clipboard.writeText(current.connection[key]);
+    const old = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(() => (btn.textContent = old), 1200);
+  }),
+);
+
+document.querySelector("[data-close]").addEventListener("click", () => $("detail").close());
+$("detail").addEventListener("close", () => { current = null; });
+$("detail").addEventListener("click", (e) => { if (e.target === $("detail")) $("detail").close(); });
+
+$("delete-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  $("d-error").textContent = "";
+  try {
+    await api(`/api/databases/${current.id}`, { method: "DELETE", body: { confirm: $("d-confirm").value } });
+    $("detail").close();
+    refresh();
+  } catch (err) { $("d-error").textContent = err.message; }
+});
+
+// ---------- create ----------
+$("create-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("create-error").textContent = "";
+  const btn = e.submitter;
+  btn.disabled = true;
+  try {
+    const db = await api("/api/databases", { method: "POST", body: { name: $("db-name").value.trim(), engine: $("db-engine").value } });
+    $("db-name").value = "";
+    await refresh();
+    openDetail(db.id);
+  } catch (err) {
+    $("create-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------- auth ----------
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("login-error").textContent = "";
+  try {
+    await api("/api/login", { method: "POST", body: { password: $("password").value } });
+    $("password").value = "";
+    showApp();
+  } catch (err) {
+    $("login-error").textContent = err.message;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST" }).catch(() => {});
+  showLogin();
+});
+
+api("/api/session").then((s) => (s.loggedIn ? showApp() : showLogin())).catch(showLogin);

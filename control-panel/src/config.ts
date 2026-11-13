@@ -1,0 +1,53 @@
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required environment variable ${name}`);
+  return value;
+}
+
+function int(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
+  return n;
+}
+
+const secretKey = required("SECRET_KEY");
+if (secretKey.length < 32) throw new Error("SECRET_KEY must be at least 32 characters");
+
+const adminPassword = required("ADMIN_PASSWORD");
+if (adminPassword.length < 12) throw new Error("ADMIN_PASSWORD must be at least 12 characters");
+
+export const config = {
+  port: int("PORT", 8080),
+  adminPassword,
+  secretKey,
+  cookieSecure: process.env.COOKIE_SECURE !== "false",
+
+  postgres: {
+    host: process.env.POSTGRES_HOST ?? "postgres",
+    port: int("POSTGRES_PORT", 5432),
+    user: required("POSTGRES_USER"),
+    password: required("POSTGRES_PASSWORD"),
+    metaDatabase: process.env.POSTGRES_DB ?? "heaven",
+    ssl: process.env.POSTGRES_SSL === "true",
+  },
+  mongo: {
+    host: process.env.MONGO_HOST ?? "mongo",
+    port: int("MONGO_PORT", 27017),
+    user: required("MONGO_ROOT_USER"),
+    password: required("MONGO_ROOT_PASSWORD"),
+    tls: process.env.MONGO_TLS === "true",
+  },
+
+  /** Host/IP your apps use to reach this server from the internet (droplet IP or a DNS name). */
+  publicHost: process.env.PUBLIC_HOST ?? "localhost",
+  publicPostgresPort: int("PUBLIC_POSTGRES_PORT", 5432),
+  publicMongoPort: int("PUBLIC_MONGO_PORT", 27017),
+
+  checkIntervalSeconds: int("CHECK_INTERVAL_SECONDS", 30),
+  checkTimeoutMs: int("CHECK_TIMEOUT_MS", 5000),
+  retentionDays: int("RETENTION_DAYS", 14),
+};
+
+export type Config = typeof config;

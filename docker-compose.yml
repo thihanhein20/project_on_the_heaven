@@ -1,0 +1,140 @@
+# Heaven: personal database platform.
+#   docker compose up -d          start everything
+#   docker compose logs -f panel  watch the control panel / latency monitor
+#
+# Settings come from .env (create it with ./scripts/init-env.sh).
+
+name: heaven
+
+services:
+  certs:
+    # Reuses the MongoDB image because it already ships openssl.
+    image: mongo:8
+    entrypoint: ["/bin/sh", "/generate.sh"]
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+    volumes:
+      - ./infra/certs/generate.sh:/generate.sh:ro
+      - certs:/certs
+    restart: "no"
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: heaven
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/certs/pg/server.crt
+      - -c
+      - ssl_key_file=/certs/pg/server.key
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/01-lockdown.sql:/docker-entrypoint-initdb.d/01-lockdown.sql:ro
+      - certs:/certs:ro
+    ports:
+      # 127.0.0.1 = only reachable from the server itself. Set POSTGRES_BIND=0.0.0.0
+      # in .env when apps hosted elsewhere need to connect (and use a firewall!).
+      - "${POSTGRES_BIND:-127.0.0.1}:${PUBLIC_POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d heaven"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [heaven_net]
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set in .env}
+    command:
+      - --tlsMode
+      - preferTLS
+      - --tlsCertificateKeyFile
+      - /certs/mongo/mongo.pem
+      - --tlsCAFile
+      - /certs/mongo/ca.crt
+      - --tlsAllowConnectionsWithoutCertificates
+    volumes:
+      - mongodata:/data/db
+      - certs:/certs:ro
+    ports:
+      - "${MONGO_BIND:-127.0.0.1}:${PUBLIC_MONGO_PORT:-27017}:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [heaven_net]
+
+  panel:
+    build: ./control-panel
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
+      SECRET_KEY: ${SECRET_KEY:?set in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: heaven
+      MONGO_HOST: mongo
+      MONGO_ROOT_USER: ${MONGO_ROOT_USER}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      PUBLIC_POSTGRES_PORT: ${PUBLIC_POSTGRES_PORT:-5432}
+      PUBLIC_MONGO_PORT: ${PUBLIC_MONGO_PORT:-27017}
+      CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-30}
+      RETENTION_DAYS: ${RETENTION_DAYS:-14}
+    ports:
+      # Only on the server itself; reach it through Caddy (HTTPS) or an SSH tunnel.
+      - "127.0.0.1:8080:8080"
+    networks: [heaven_net]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [panel]
+    environment:
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [heaven_net]
+
+volumes:
+  pgdata:
+  mongodata:
+  certs:
+  caddy_data:
+  caddy_config:
+
+networks:
+  heaven_net:
+    # Fixed name so your own apps' docker-compose files can join it:
+    #   networks: { heaven_net: { external: true } }
+    name: heaven_net
