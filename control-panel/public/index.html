@@ -3,197 +3,313 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Heaven Databases</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><ellipse cx='16' cy='8' rx='11' ry='4' fill='%234f6bed'/><path d='M5 8v16c0 2.2 4.9 4 11 4s11-1.8 11-4V8c0 2.2-4.9 4-11 4S5 10.2 5 8z' fill='%234f6bed' opacity='.7'/></svg>" />
+  <title>Heaven</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232a78d6'/><ellipse cx='16' cy='10' rx='8' ry='3' fill='none' stroke='white' stroke-width='2'/><path d='M8 10v12c0 1.7 3.6 3 8 3s8-1.3 8-3V10M8 16c0 1.7 3.6 3 8 3s8-1.3 8-3' fill='none' stroke='white' stroke-width='2'/></svg>" />
+  <script>
+    // Apply the saved theme before first paint (no flash). Falls back to the system setting.
+    try { const t = localStorage.getItem("heaven.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+  </script>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <!-- Icon set (stroke icons, 24px grid) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.2h7a2 2 0 0 1 2 2v8.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M10 9.5v10"/></symbol>
+    <symbol id="i-diagram" viewBox="0 0 24 24"><rect x="3" y="3.5" width="7" height="6" rx="1.5"/><rect x="14" y="14.5" width="7" height="6" rx="1.5"/><path d="M6.5 9.5v4a2 2 0 0 0 2 2H14"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.2h7a2 2 0 0 1 2 2v8.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l1.5 1.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+
   <!-- Login -->
   <main id="login-view" class="login" hidden>
     <form id="login-form" class="login-card">
-      <h1>Heaven</h1>
-      <p class="muted">Your personal database server</p>
-      <label for="password">Admin password</label>
+      <div class="login-brand">
+        <span class="logo-mark"><svg class="ic"><use href="#i-logo"/></svg></span>
+        <div>
+          <h1>Heaven</h1>
+          <p class="muted">Your own databases and file storage</p>
+        </div>
+      </div>
+      <label for="password" class="field-label">Admin password</label>
       <input id="password" type="password" autocomplete="current-password" required autofocus />
-      <button type="submit" class="primary">Log in</button>
+      <button type="submit" class="primary block">Log in</button>
       <p id="login-error" class="error" role="alert"></p>
     </form>
   </main>
 
   <!-- App -->
   <div id="app-view" hidden>
-    <header class="topbar">
-      <div class="brand">Heaven</div>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="logo-mark small"><svg class="ic"><use href="#i-logo"/></svg></span>
+        <span>Heaven</span>
+      </div>
       <nav class="tabs" aria-label="Sections">
-        <a href="#databases">Databases</a>
-        <a href="#storage">Storage</a>
+        <a href="#databases"><svg class="ic"><use href="#i-db"/></svg><span>Databases</span></a>
+        <a href="#storage"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></a>
       </nav>
-      <button id="logout" class="ghost">Log out</button>
-    </header>
-
-    <main class="container" id="tab-databases">
-     <div id="db-home">
-      <section class="panel">
-        <h2>New database</h2>
-        <form id="create-form" class="create-form">
-          <input id="db-name" placeholder="name, e.g. blog_app" pattern="[a-z][a-z0-9_]{1,39}" required
-                 title="2-40 characters: lowercase letters, digits and _, starting with a letter" />
-          <select id="db-engine">
-            <option value="postgres">PostgreSQL</option>
-            <option value="mongo">MongoDB</option>
-          </select>
-          <button type="submit" class="primary">Create</button>
-        </form>
-        <p id="create-error" class="error" role="alert"></p>
-      </section>
-
-      <section>
-        <div class="section-head">
-          <h2>Databases</h2>
-          <span id="refresh-note" class="muted small"></span>
+      <div class="sidebar-foot">
+        <div class="theme-switch" role="radiogroup" aria-label="Theme">
+          <button data-theme-choice="light" title="Light" aria-label="Light theme"><svg class="ic"><use href="#i-sun"/></svg></button>
+          <button data-theme-choice="system" title="Match system" aria-label="Match system theme"><svg class="ic"><use href="#i-monitor"/></svg></button>
+          <button data-theme-choice="dark" title="Dark" aria-label="Dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
         </div>
-        <div id="db-list" class="grid"></div>
-        <p id="empty" class="muted" hidden>No databases yet. Create one above.</p>
-      </section>
-     </div>
+        <button id="logout" class="ghost nav-button"><svg class="ic"><use href="#i-logout"/></svg><span>Log out</span></button>
+      </div>
+    </aside>
 
-      <!-- One database: overview, tables, diagram, query console -->
-      <div id="db-page" hidden>
-        <div class="page-head">
-          <a href="#databases" class="back">&larr; Databases</a>
-          <div class="title-row">
-            <h1 id="d-name"></h1>
-            <span id="d-engine" class="badge"></span>
-            <span id="d-status" class="status"></span>
+    <div class="main-area">
+      <!-- ================= Databases ================= -->
+      <main class="container" id="tab-databases">
+        <div id="db-home">
+          <header class="page-header">
+            <div>
+              <h1>Databases</h1>
+              <p class="subtitle">PostgreSQL and MongoDB databases running on your server. Each one has its own user and password.</p>
+            </div>
+            <button class="primary" data-open="create-db-dialog"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
+          </header>
+
+          <div id="home-stats" class="stat-row"></div>
+
+          <div class="section-head">
+            <h2>All databases</h2>
+            <span id="refresh-note" class="muted small"></span>
+          </div>
+          <div id="db-list" class="grid"></div>
+          <div id="empty" class="empty-card" hidden>
+            <span class="empty-icon"><svg class="ic"><use href="#i-db"/></svg></span>
+            <h3>No databases yet</h3>
+            <p class="muted">Create one and you'll get a connection string to paste into your app.</p>
+            <button class="primary" data-open="create-db-dialog"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
           </div>
         </div>
-        <nav class="subtabs" id="d-tabs" aria-label="Database sections">
-          <a data-sub="overview">Overview</a>
-          <a data-sub="tables" id="tab-label-tables">Tables</a>
-          <a data-sub="diagram">Diagram</a>
-          <a data-sub="query">Query</a>
-        </nav>
 
-        <section id="pane-overview" class="panel pane">
-          <div class="stats" id="d-stats"></div>
-
-          <h3>Latency (ms)</h3>
-          <div class="range" id="d-range">
-            <button data-hours="1">1h</button>
-            <button data-hours="24" class="active">24h</button>
-            <button data-hours="168">7d</button>
-            <button id="d-check" class="ghost small-btn">Check now</button>
+        <!-- One database: overview, tables, diagram, query console -->
+        <div id="db-page" hidden>
+          <div class="page-head">
+            <a href="#databases" class="back"><svg class="ic"><use href="#i-back"/></svg>Databases</a>
+            <div class="title-row">
+              <h1 id="d-name"></h1>
+              <span id="d-engine" class="badge engine"></span>
+              <span id="d-status" class="status"></span>
+            </div>
           </div>
-          <div id="d-chart" class="chart"></div>
+          <nav class="subtabs" id="d-tabs" aria-label="Database sections">
+            <a data-sub="overview"><svg class="ic"><use href="#i-activity"/></svg>Overview</a>
+            <a data-sub="tables"><svg class="ic"><use href="#i-table"/></svg><span id="tab-label-tables">Tables</span></a>
+            <a data-sub="diagram"><svg class="ic"><use href="#i-diagram"/></svg>Diagram</a>
+            <a data-sub="query"><svg class="ic"><use href="#i-terminal"/></svg>Query</a>
+          </nav>
 
-          <h3>Connection strings</h3>
-          <p class="muted small">Put these in your app's <code>.env</code>, e.g. <code>DATABASE_URL=...</code></p>
-          <div class="conn">
-            <label>From the internet (apps hosted elsewhere)</label>
-            <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
-            <label>From the same server (Docker network <code>heaven_net</code>)</label>
-            <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
-            <button id="d-reveal" class="ghost small-btn">Show passwords</button>
-          </div>
+          <section id="pane-overview" class="pane overview">
+            <div class="stat-row" id="d-stats"></div>
 
-          <div id="d-failures"></div>
-
-          <h3 class="danger-title">Danger zone</h3>
-          <form id="delete-form" class="delete-form">
-            <input id="d-confirm" placeholder="type the name to delete" autocomplete="off" />
-            <button type="submit" class="danger">Delete database</button>
-          </form>
-          <p id="d-error" class="error" role="alert"></p>
-        </section>
-
-        <section id="pane-tables" class="pane" hidden>
-          <div class="explorer">
-            <aside class="panel t-side">
-              <div class="t-side-head">
-                <input id="t-filter" placeholder="Filter…" autocomplete="off" />
-                <button id="t-refresh" class="ghost small-btn" title="Reload structure">Reload</button>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Latency</h2>
+                  <p class="muted small">Time for a simple query, checked every 30 seconds as this database's own user.</p>
+                </div>
+                <div class="panel-actions">
+                  <div class="segmented" id="d-range">
+                    <button data-hours="1">1h</button>
+                    <button data-hours="24" class="active">24h</button>
+                    <button data-hours="168">7d</button>
+                  </div>
+                  <button id="d-check" class="small-btn"><svg class="ic"><use href="#i-refresh"/></svg>Check now</button>
+                </div>
               </div>
-              <div id="t-list" class="t-list"></div>
-            </aside>
-            <div id="t-detail" class="panel t-detail"></div>
-          </div>
-        </section>
+              <div id="d-chart" class="chart"></div>
+            </section>
 
-        <section id="pane-diagram" class="pane" hidden>
-          <div class="er-toolbar">
-            <span id="er-note" class="muted small"></span>
-            <div class="er-buttons">
-              <button id="er-zoom-out" class="small-btn" title="Zoom out">−</button>
-              <button id="er-fit" class="small-btn">Fit</button>
-              <button id="er-zoom-in" class="small-btn" title="Zoom in">+</button>
-              <button id="er-reset" class="ghost small-btn">Auto layout</button>
-              <button id="er-download" class="ghost small-btn">Download SVG</button>
-            </div>
-          </div>
-          <div id="er" class="er-canvas panel"></div>
-        </section>
+            <section class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Connection strings</h2>
+                  <p class="muted small">Put one in your app's <code>.env</code>, for example <code>DATABASE_URL=…</code></p>
+                </div>
+                <button id="d-reveal" class="small-btn ghost"><svg class="ic"><use href="#i-key"/></svg>Show passwords</button>
+              </div>
+              <div class="conn">
+                <label>From the internet <span class="muted">(apps hosted elsewhere)</span></label>
+                <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
+                <label>From the same server <span class="muted">(Docker network <code>heaven_net</code>)</span></label>
+                <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
+              </div>
+            </section>
 
-        <section id="pane-query" class="pane" hidden>
-          <div class="console panel">
-            <div class="console-top">
-              <span id="q-hint" class="muted small"></span>
-              <select id="q-history" aria-label="Recent queries"><option value="">History…</option></select>
-            </div>
-            <textarea id="q-input" spellcheck="false" autocapitalize="off" autocomplete="off" rows="6"></textarea>
-            <div class="console-actions">
-              <button id="q-run" class="primary">Run</button>
-              <span class="muted small kbd-hint">Ctrl / ⌘ + Enter</span>
-              <span id="q-status" class="muted small"></span>
-            </div>
-            <div id="q-examples" class="chips"></div>
-          </div>
-          <div id="q-results" class="q-results"></div>
-        </section>
-      </div>
-    </main>
+            <section class="panel card-section" id="d-failures"></section>
 
-    <!-- Storage -->
-    <main class="container" id="tab-storage" hidden>
-      <div id="buckets-view">
-        <section class="panel">
-          <h2>New bucket</h2>
-          <p class="muted small">A bucket is a separate file space for one project, with its own API key.</p>
-          <form id="bucket-form" class="create-form">
-            <input id="bucket-name" placeholder="name, e.g. blog-uploads" pattern="[a-z][a-z0-9_\-]{1,39}" required
-                   title="2-40 characters: lowercase letters, digits, _ and -, starting with a letter" />
-            <label class="check"><input type="checkbox" id="bucket-public" /> Public files</label>
-            <button type="submit" class="primary">Create</button>
-          </form>
-          <p id="bucket-error" class="error" role="alert"></p>
-        </section>
-        <section>
-          <div class="section-head"><h2>Buckets</h2></div>
+            <section class="panel danger-zone">
+              <div class="panel-head">
+                <div>
+                  <h2>Delete database</h2>
+                  <p class="muted small">Drops the database and its user permanently. Apps using it will stop working.</p>
+                </div>
+              </div>
+              <form id="delete-form" class="delete-form">
+                <input id="d-confirm" placeholder="Type the database name to confirm" autocomplete="off" />
+                <button type="submit" class="danger">Delete database</button>
+              </form>
+              <p id="d-error" class="error" role="alert"></p>
+            </section>
+          </section>
+
+          <section id="pane-tables" class="pane" hidden>
+            <div class="explorer">
+              <aside class="panel t-side">
+                <div class="t-side-head">
+                  <div class="search"><svg class="ic"><use href="#i-search"/></svg><input id="t-filter" placeholder="Filter" autocomplete="off" /></div>
+                  <button id="t-refresh" class="icon-btn" title="Reload structure" aria-label="Reload structure"><svg class="ic"><use href="#i-refresh"/></svg></button>
+                </div>
+                <div id="t-list" class="t-list"></div>
+              </aside>
+              <div id="t-detail" class="panel t-detail"></div>
+            </div>
+          </section>
+
+          <section id="pane-diagram" class="pane" hidden>
+            <div class="er-toolbar">
+              <span id="er-note" class="muted small"></span>
+              <div class="er-buttons">
+                <div class="segmented">
+                  <button id="er-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+                  <button id="er-fit">Fit</button>
+                  <button id="er-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+                </div>
+                <button id="er-reset" class="small-btn">Auto layout</button>
+                <button id="er-download" class="small-btn">Download SVG</button>
+              </div>
+            </div>
+            <div id="er" class="er-canvas panel"></div>
+          </section>
+
+          <section id="pane-query" class="pane" hidden>
+            <div class="console panel">
+              <div class="console-top">
+                <span id="q-hint" class="muted small"></span>
+                <select id="q-history" aria-label="Recent queries"><option value="">History…</option></select>
+              </div>
+              <textarea id="q-input" spellcheck="false" autocapitalize="off" autocomplete="off" rows="6"></textarea>
+              <div class="console-actions">
+                <button id="q-run" class="primary"><svg class="ic fill"><use href="#i-play"/></svg>Run</button>
+                <span class="muted small kbd-hint"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd></span>
+                <span id="q-status" class="muted small"></span>
+              </div>
+              <div id="q-examples" class="chips"></div>
+            </div>
+            <div id="q-results" class="q-results"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ================= Storage ================= -->
+      <main class="container" id="tab-storage" hidden>
+        <div id="buckets-view">
+          <header class="page-header">
+            <div>
+              <h1>Storage</h1>
+              <p class="subtitle">File buckets for your projects. Each bucket has its own API key for uploads and downloads.</p>
+            </div>
+            <button class="primary" data-open="create-bucket-dialog"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
+          </header>
           <div id="bucket-list" class="grid"></div>
-          <p id="bucket-empty" class="muted" hidden>No buckets yet. Create one above.</p>
-        </section>
-      </div>
-
-      <div id="browser-view" hidden>
-        <div class="browser-head">
-          <div class="crumbs" id="crumbs"></div>
-          <div class="toolbar">
-            <button id="new-folder">New folder</button>
-            <label class="button primary" for="file-input">Upload</label>
-            <input id="file-input" type="file" multiple hidden />
-            <button id="open-settings" class="ghost">Settings &amp; API key</button>
+          <div id="bucket-empty" class="empty-card" hidden>
+            <span class="empty-icon"><svg class="ic"><use href="#i-folder"/></svg></span>
+            <h3>No buckets yet</h3>
+            <p class="muted">A bucket is a separate file space for one project, like a Drive folder with its own key.</p>
+            <button class="primary" data-open="create-bucket-dialog"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
           </div>
         </div>
-        <div id="uploads" class="uploads"></div>
-        <p id="browser-error" class="error" role="alert"></p>
-        <section id="dropzone" class="files panel">
-          <div class="file-row file-head"><span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
-          <div id="file-list"></div>
-          <p id="folder-empty" class="muted empty-folder" hidden>This folder is empty. Drop files here or click Upload.</p>
-          <div class="drop-hint">Drop files to upload</div>
-        </section>
-      </div>
-    </main>
+
+        <div id="browser-view" hidden>
+          <div class="browser-head">
+            <div class="crumbs" id="crumbs"></div>
+            <div class="toolbar">
+              <button id="new-folder"><svg class="ic"><use href="#i-folder-plus"/></svg>New folder</button>
+              <label class="button primary" for="file-input"><svg class="ic"><use href="#i-upload"/></svg>Upload</label>
+              <input id="file-input" type="file" multiple hidden />
+              <button id="open-settings" class="ghost"><svg class="ic"><use href="#i-key"/></svg>Settings &amp; API key</button>
+            </div>
+          </div>
+          <div id="uploads" class="uploads"></div>
+          <p id="browser-error" class="error" role="alert"></p>
+          <section id="dropzone" class="files panel">
+            <div class="file-row file-head"><span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
+            <div id="file-list"></div>
+            <div id="folder-empty" class="empty-folder" hidden>
+              <span class="empty-icon"><svg class="ic"><use href="#i-upload"/></svg></span>
+              <p><b>This folder is empty</b></p>
+              <p class="muted small">Drop files here or click Upload.</p>
+            </div>
+            <div class="drop-hint"><svg class="ic"><use href="#i-upload"/></svg>Drop files to upload</div>
+          </section>
+        </div>
+      </main>
+    </div>
   </div>
+
+  <!-- New database -->
+  <dialog id="create-db-dialog" class="modal">
+    <form id="create-form">
+      <div class="modal-head">
+        <h2>New database</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <label class="field-label" for="db-name">Name</label>
+      <input id="db-name" placeholder="blog_app" pattern="[a-z][a-z0-9_]{1,39}" required
+             title="2-40 characters: lowercase letters, digits and _, starting with a letter" />
+      <p class="hint">Lowercase letters, digits and <code>_</code>. A user <code>&lt;name&gt;_user</code> is created with it.</p>
+      <label class="field-label">Engine</label>
+      <div class="engine-choice">
+        <label><input type="radio" name="engine" value="postgres" checked /><span><b>PostgreSQL</b><small>Tables, SQL, relations</small></span></label>
+        <label><input type="radio" name="engine" value="mongo" /><span><b>MongoDB</b><small>Flexible JSON documents</small></span></label>
+      </div>
+      <p id="create-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary">Create database</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New bucket -->
+  <dialog id="create-bucket-dialog" class="modal">
+    <form id="bucket-form">
+      <div class="modal-head">
+        <h2>New bucket</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <label class="field-label" for="bucket-name">Name</label>
+      <input id="bucket-name" placeholder="blog-uploads" pattern="[a-z][a-z0-9_\-]{1,39}" required
+             title="2-40 characters: lowercase letters, digits, _ and -, starting with a letter" />
+      <p class="hint">Lowercase letters, digits, <code>_</code> and <code>-</code>.</p>
+      <label class="check toggle-row"><input type="checkbox" id="bucket-public" />
+        <span><b>Public files</b><small>Anyone with a file's URL can download it. Good for images on a website.</small></span></label>
+      <p id="bucket-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary">Create bucket</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Bucket settings -->
   <dialog id="bucket-settings" class="drawer">
@@ -203,7 +319,7 @@
         <span id="s-visibility" class="badge"></span>
         <span id="s-usage" class="muted small"></span>
       </div>
-      <button class="ghost" data-close-settings>Close</button>
+      <button class="icon-btn" data-close-settings aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
 
     <h3>API key</h3>
@@ -215,22 +331,25 @@
     </div>
 
     <h3>Visibility</h3>
-    <label class="check"><input type="checkbox" id="s-public" />
-      Public: anyone with a file's URL can download it (listing and uploading still need the key)</label>
+    <label class="check toggle-row"><input type="checkbox" id="s-public" />
+      <span><b>Public files</b><small>Anyone with a file's URL can download it. Listing and uploading still need the key.</small></span></label>
 
     <h3>Use it from your app</h3>
     <pre class="snippet"><code id="s-snippet"></code></pre>
     <button id="s-copy-snippet" class="ghost small-btn">Copy example</button>
 
-    <h3 class="danger-title">Danger zone</h3>
-    <form id="bucket-delete-form" class="delete-form">
-      <input id="s-confirm" placeholder="type the name to delete" autocomplete="off" />
-      <button type="submit" class="danger">Delete bucket and all files</button>
-    </form>
+    <div class="danger-zone inset">
+      <h3>Delete bucket</h3>
+      <p class="muted small">Deletes the bucket and every file in it. This can't be undone.</p>
+      <form id="bucket-delete-form" class="delete-form">
+        <input id="s-confirm" placeholder="Type the bucket name to confirm" autocomplete="off" />
+        <button type="submit" class="danger">Delete</button>
+      </form>
+    </div>
     <p id="s-error" class="error" role="alert"></p>
   </dialog>
 
-  <!-- Detail drawer -->
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script src="/app.js" type="module"></script>
 </body>

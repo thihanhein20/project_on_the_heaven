@@ -42,3 +42,49 @@ export async function copyWithFeedback(btn, text) {
   btn.textContent = "Copied";
   setTimeout(() => (btn.textContent = old), 1200);
 }
+
+/** Small confirmation message in the corner. kind: "ok" | "error" */
+export function toast(message, kind = "ok") {
+  const box = document.getElementById("toasts");
+  if (!box) return;
+  const el = document.createElement("div");
+  el.className = `toast${kind === "error" ? " error" : ""}`;
+  el.textContent = message;
+  box.append(el);
+  setTimeout(() => {
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), 250);
+  }, 2600);
+}
+
+// ---------- theme: "light" | "dark" | "system" (stored per browser) ----------
+export function currentTheme() {
+  try { return localStorage.getItem("heaven.theme") || "system"; } catch { return "system"; }
+}
+
+export function setTheme(choice) {
+  if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("heaven.theme", choice); } catch { /* not saved, still applied */ }
+  document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === choice)));
+  document.dispatchEvent(new CustomEvent("themechange"));
+}
+
+/** Buttons with data-open="<dialog id>" open that dialog; [data-close] inside a dialog closes it. */
+export function initDialogs() {
+  document.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-open]");
+    if (opener) {
+      const dialog = document.getElementById(opener.dataset.open);
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+        dialog.querySelector("input:not([type=radio]):not([type=checkbox])")?.focus();
+      }
+      return;
+    }
+    const closer = e.target.closest("dialog [data-close]");
+    if (closer) closer.closest("dialog").close();
+  });
+  // Clicking the dimmed backdrop closes modals too.
+  document.querySelectorAll("dialog.modal").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
+}

@@ -1,5 +1,5 @@
 // Storage tab: buckets list, Drive-style file browser, bucket settings.
-import { $, api, copyWithFeedback, esc, fmtBytes } from "./common.js";
+import { $, api, copyWithFeedback, esc, fmtBytes, toast } from "./common.js";
 
 let bucket = null; // bucket open in the browser
 let folder = ""; // current folder path inside it ("" = root)
@@ -44,14 +44,16 @@ async function loadBuckets() {
   let buckets;
   try { buckets = await api("/api/buckets"); } catch (err) { $("bucket-error").textContent = err.message; return; }
   $("bucket-empty").hidden = buckets.length > 0;
+  $("bucket-list").hidden = buckets.length === 0;
   $("bucket-list").innerHTML = buckets.map((b) => `
     <button class="card" data-bucket="${esc(b.name)}">
-      <div class="card-head">
-        <span class="card-name">${esc(b.name)}</span>
-        <span class="badge">${b.public ? "Public" : "Private"}</span>
+      <div class="card-top">
+        <span class="engine-mark bucket"><svg class="ic"><use href="#i-folder"/></svg></span>
+        <span class="card-title"><span class="card-name">${esc(b.name)}</span><span class="card-sub">Created ${new Date(b.createdAt).toLocaleDateString()}</span></span>
+        <span class="badge${b.public ? " public" : ""}">${b.public ? "Public" : "Private"}</span>
       </div>
-      <div class="card-latency">${fmtBytes(b.usage.bytes)}</div>
-      <div class="card-meta"><span><b>${b.usage.files}</b> file${b.usage.files === 1 ? "" : "s"}</span></div>
+      <div class="card-metric"><span class="card-latency">${fmtBytes(b.usage.bytes)}</span><span class="muted small">used</span></div>
+      <div class="card-meta"><span><b>${b.usage.files.toLocaleString()}</b> file${b.usage.files === 1 ? "" : "s"}</span><span>${b.public ? "Anyone with a link can download" : "Downloads need the key or a signed link"}</span></div>
     </button>`).join("");
 }
 
@@ -67,6 +69,8 @@ $("bucket-form").addEventListener("submit", async (e) => {
     const b = await api("/api/buckets", { method: "POST", body: { name: $("bucket-name").value.trim(), public: $("bucket-public").checked } });
     $("bucket-name").value = "";
     $("bucket-public").checked = false;
+    $("create-bucket-dialog").close();
+    toast(`Created bucket ${b.name}`);
     bucket = b.name; // set now: the hash change below is handled asynchronously
     info = null;
     go(b.name);
@@ -100,7 +104,7 @@ function renderCrumbs() {
   const parts = folder ? folder.split("/") : [];
   const links = [`<a href="#storage">Buckets</a>`, `<a href="#storage/${encodeURIComponent(bucket)}">${esc(bucket)}</a>`];
   parts.forEach((p, i) => links.push(`<a href="#storage/${encodeURIComponent(bucket)}/${enc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`));
-  const badge = info ? `<span class="badge">${info.public ? "Public" : "Private"}</span>` : "";
+  const badge = info ? `<span class="badge${info.public ? " public" : ""}">${info.public ? "Public" : "Private"}</span>` : "";
   $("crumbs").innerHTML = links.join(`<span class="sep">/</span>`) + badge;
 }
 
@@ -296,6 +300,7 @@ function snippet() {
 function renderSettings() {
   $("s-name").textContent = info.name;
   $("s-visibility").textContent = info.public ? "Public" : "Private";
+  $("s-visibility").className = `badge${info.public ? " public" : ""}`;
   $("s-usage").textContent = `${info.usage.files} files · ${fmtBytes(info.usage.bytes)}`;
   $("s-key").textContent = keyRevealed ? info.apiKey : `${info.apiKey.slice(0, 8)}${"•".repeat(20)}`;
   $("s-reveal").textContent = keyRevealed ? "Hide key" : "Show key";
@@ -329,6 +334,7 @@ export function initStorage() {
       info = { ...info, ...next };
       keyRevealed = true;
       renderSettings();
+      toast("New API key generated");
     } catch (err) { $("s-error").textContent = err.message; }
   });
 
@@ -345,6 +351,7 @@ export function initStorage() {
     e.preventDefault();
     try {
       await api(`/api/buckets/${encodeURIComponent(bucket)}`, { method: "DELETE", body: { confirm: $("s-confirm").value } });
+      toast(`Deleted bucket ${bucket}`);
       bucket = null;
       $("bucket-settings").close();
       go();

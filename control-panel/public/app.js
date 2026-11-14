@@ -1,4 +1,4 @@
-import { $, api, copyWithFeedback, esc, onUnauthorized } from "./common.js";
+import { $, api, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onUnauthorized, setTheme, toast } from "./common.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
 
@@ -101,6 +101,11 @@ window.addEventListener("hashchange", () => {
   if (!$("app-view").hidden) route();
 });
 onUnauthorized(() => showLogin());
+initDialogs();
+setTheme(currentTheme());
+document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+// Charts read colors from CSS variables at draw time: redraw when the theme changes.
+document.addEventListener("themechange", () => { if (current && currentSub === "overview") loadChart(); });
 initStorage();
 initExplorer();
 
@@ -122,7 +127,7 @@ function sparkline(points) {
 function chart(points, hours) {
   if (!points.length) return `<p class="muted">No data for this period yet.</p>`;
   // Size the drawing to the real container so text stays readable on phones.
-  const W = Math.max(300, Math.round($("d-chart").clientWidth || 600)), H = 200, L = 44, R = 8, T = 10, B = 24;
+  const W = Math.max(300, Math.round($("d-chart").clientWidth || 600)), H = 220, L = 44, R = 10, T = 12, B = 26;
   const end = Date.now();
   // If there is less history than the selected range, zoom to the data we have.
   const firstT = new Date(points[0].t).getTime();
@@ -144,31 +149,79 @@ function chart(points, hours) {
     grid += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 3 ? "end" : "middle"}">${fmtT(t)}</text>`;
   }
 
-  // Break the line where there is no successful data.
+  // Break the line where there is no successful data, and across time gaps with no checks at all
+  // (server off): a straight line over hours without data would invent values.
+  const times = points.map((p) => new Date(p.t).getTime());
+  const steps = times.slice(1).map((t, i) => t - times[i]).sort((m, n) => m - n);
+  const gapMs = Math.max(3 * (steps[Math.floor(steps.length / 2)] ?? 0), 90 * 1000);
+  const joined = (i) => i > 0 && i < points.length && points[i - 1].avgMs != null && points[i].avgMs != null && times[i] - times[i - 1] <= gapMs;
   let line = "", area = "", dots = "", segStart = null, lastX = null;
   points.forEach((p, i) => {
-    const isolated = p.avgMs != null && points[i - 1]?.avgMs == null && points[i + 1]?.avgMs == null;
-    if (isolated) dots += `<circle cx="${x(p.t)}" cy="${y(p.avgMs)}" r="2.5" fill="var(--accent)"/>`;
+    if (p.avgMs != null && !joined(i) && !joined(i + 1)) dots += `<circle cx="${x(p.t)}" cy="${y(p.avgMs)}" r="2.5" fill="var(--accent)"/>`;
   });
-  for (const p of points) {
-    if (p.avgMs == null) {
-      if (segStart !== null) area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `;
+  points.forEach((p, i) => {
+    if (segStart !== null && !joined(i)) {
+      area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `;
       segStart = null;
-      continue;
     }
+    if (p.avgMs == null) return;
     const px = x(p.t).toFixed(1), py = y(p.avgMs).toFixed(1);
     if (segStart === null) { line += `M${px},${py} `; area += `M${px},${y(0)} L${px},${py} `; segStart = px; }
     else { line += `L${px},${py} `; area += `L${px},${py} `; }
     lastX = px;
-  }
+  });
   if (segStart !== null) area += `L${lastX},${y(0)} L${segStart},${y(0)} Z`;
 
   const fails = points.filter((p) => p.failures > 0)
     .map((p) => `<rect class="fail" x="${x(p.t) - 1.5}" y="${T}" width="3" height="${H - T - B}" opacity=".35"><title>${p.failures} failed check(s)</title></rect>`).join("");
 
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency chart (ms)">
-    ${grid}${fails}<path class="area" d="${area}"/><path class="line" d="${line}"/>${dots}</svg>`;
+  chartData = { points, x, y, W, T };
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency over time, in milliseconds">
+    <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color: var(--accent); stop-opacity: .22"/><stop offset="1" style="stop-color: var(--accent); stop-opacity: 0"/>
+    </linearGradient></defs>
+    ${grid}${fails}<path class="area" d="${area}"/><path class="line" d="${line}"/>${dots}
+    <g class="xhair-layer" visibility="hidden"><line class="xhair" y1="${T}" y2="${H - B}"/><circle class="xhair-dot" r="4.5"/></g>
+    <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>
+    <div class="chart-tip" hidden></div>`;
 }
+
+let chartData = null;
+
+/** Crosshair + tooltip: snaps to the nearest time bucket under the pointer. */
+function bindChartHover() {
+  const box = $("d-chart");
+  const svg = box.querySelector("svg");
+  if (!svg || !chartData) return;
+  const layer = svg.querySelector(".xhair-layer");
+  const [line, dot] = [layer.querySelector("line"), layer.querySelector("circle")];
+  const tip = box.querySelector(".chart-tip");
+  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  svg.addEventListener("pointermove", (e) => {
+    const { points, x, y, W, T } = chartData;
+    const px = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
+    let best = points[0];
+    for (const p of points) if (Math.abs(x(p.t) - px) < Math.abs(x(best.t) - px)) best = p;
+    const bx = x(best.t);
+    line.setAttribute("x1", bx);
+    line.setAttribute("x2", bx);
+    dot.style.display = best.avgMs == null ? "none" : "";
+    if (best.avgMs != null) { dot.setAttribute("cx", bx); dot.setAttribute("cy", y(best.avgMs)); }
+    layer.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div class="t">${esc(when(best.t))}</div>` +
+      (best.avgMs != null ? `<div class="r"><span>Average</span><b>${fmtMs(best.avgMs)} ms</b></div><div class="r"><span>Slowest</span><b>${fmtMs(best.maxMs)} ms</b></div>` : "") +
+      `<div class="r"><span>Checks</span><b>${best.total}</b></div>` +
+      (best.failures ? `<div class="r bad"><span>Failed</span><b>${best.failures}</b></div>` : "");
+    tip.hidden = false;
+    const scale = svg.getBoundingClientRect().width / W;
+    let left = bx * scale + 14;
+    if (left + tip.offsetWidth > box.clientWidth) left = bx * scale - tip.offsetWidth - 14;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${T * scale}px`;
+  });
+  svg.addEventListener("pointerleave", () => { layer.setAttribute("visibility", "hidden"); tip.hidden = true; });
+}
+
 
 function niceMax(v) {
   const exp = Math.pow(10, Math.floor(Math.log10(v || 1)));
@@ -177,6 +230,27 @@ function niceMax(v) {
 }
 
 // ---------- list ----------
+async function renderHomeStats(dbs) {
+  let buckets = [];
+  try { buckets = await api("/api/buckets"); } catch { /* storage tile shows 0 */ }
+  const up = dbs.filter((d) => d.latency?.lastOk).length;
+  const down = dbs.filter((d) => d.latency?.lastOk === false).length;
+  const avgs = dbs.map((d) => d.latency?.avgMs).filter((v) => v != null);
+  const avg = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null;
+  const pg = dbs.filter((d) => d.engine === "postgres").length;
+  const bytes = buckets.reduce((n, b) => n + b.usage.bytes, 0);
+  const files = buckets.reduce((n, b) => n + b.usage.files, 0);
+  const tiles = [
+    ["Databases", `${dbs.length}`, `${pg} PostgreSQL · ${dbs.length - pg} MongoDB`],
+    ["Healthy", `${up}<small>/ ${dbs.length}</small>`,
+      down ? `<span class="status down">${down} not responding</span>` : dbs.length ? "All responding" : "Nothing to check yet"],
+    ["Average latency", avg == null ? "–" : `${fmtMs(avg)}<small>ms</small>`, "Last 24 hours, all databases"],
+    ["Storage used", fmtBytes(bytes), `${files.toLocaleString()} file${files === 1 ? "" : "s"} in ${buckets.length} bucket${buckets.length === 1 ? "" : "s"}`],
+  ];
+  $("home-stats").innerHTML = tiles.map(([label, value, sub]) =>
+    `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`).join("");
+}
+
 async function refresh() {
   if ($("tab-databases").hidden) return;
   if (!$("db-page").hidden) {
@@ -186,6 +260,8 @@ async function refresh() {
   let dbs;
   try { dbs = await api("/api/databases"); } catch { return; }
   $("empty").hidden = dbs.length > 0;
+  $("db-list").hidden = dbs.length === 0;
+  renderHomeStats(dbs);
   $("refresh-note").textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every ${REFRESH_MS / 1000}s`;
 
   const sparks = await Promise.all(
@@ -196,13 +272,14 @@ async function refresh() {
     const lat = db.latency;
     const st = statusOf(lat);
     return `<button class="card" data-id="${db.id}">
-      <div class="card-head">
-        <span class="card-name">${esc(db.name)}</span>
-        <span class="badge">${engineLabel(db.engine)}</span>
+      <div class="card-top">
+        <span class="engine-mark" data-engine="${db.engine}"><svg class="ic"><use href="#i-db"/></svg></span>
+        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}</span></span>
+        <span class="status ${st.cls}">${st.cls ? st.text : "pending"}</span>
       </div>
-      <div class="card-head">
-        <span class="card-latency">${lat?.lastOk ? fmtMs(lat.lastLatencyMs) : "–"} <small>ms</small></span>
-        <span class="status ${st.cls}">${st.text}</span>
+      <div class="card-metric">
+        <span class="card-latency">${lat?.lastOk ? fmtMs(lat.lastLatencyMs) : "–"}</span><span class="unit">ms</span>
+        <span class="muted small">latest check</span>
       </div>
       ${sparkline(sparks[i])}
       <div class="card-meta">
@@ -232,18 +309,20 @@ async function loadDetail(id) {
     const st = statusOf(lat);
     $("d-name").textContent = db.name;
     $("d-engine").textContent = engineLabel(db.engine);
+    $("d-engine").dataset.engine = db.engine;
     $("tab-label-tables").textContent = db.engine === "mongo" ? "Collections" : "Tables";
     $("d-status").className = `status ${st.cls}`;
     $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
+    const ms = (v) => (v == null ? "–" : `${fmtMs(v)}<small>ms</small>`);
     $("d-stats").innerHTML = [
-      ["Now", lat?.lastOk ? `${fmtMs(lat.lastLatencyMs)} ms` : "–"],
-      ["24h avg", `${fmtMs(lat?.avgMs)} ms`],
-      ["24h p95", `${fmtMs(lat?.p95Ms)} ms`],
-      ["24h uptime", fmtPct(lat?.uptimePct)],
-    ].map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
+      ["Latest check", lat?.lastOk ? ms(lat.lastLatencyMs) : "–", ago(lat?.lastCheckedAt)],
+      ["Average", ms(lat?.avgMs), "Last 24 hours"],
+      ["95th percentile", ms(lat?.p95Ms), "95% of checks were faster"],
+      ["Uptime", fmtPct(lat?.uptimePct), `${(lat?.checks ?? 0).toLocaleString()} checks in 24 hours`],
+    ].map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
     renderConn();
     $("d-failures").innerHTML = db.recentFailures.length
-      ? `<h3>Recent failures</h3><ul class="failures">${db.recentFailures.map((f) =>
+      ? `<div class="panel-head"><div><h2>Recent failures</h2><p class="muted small">The last checks that did not get an answer.</p></div></div><ul class="failures">${db.recentFailures.map((f) =>
           `<li><time>${new Date(f.checkedAt).toLocaleString()}</time>${esc(f.error)}</li>`).join("")}</ul>`
       : "";
     await loadChart();
@@ -256,13 +335,14 @@ function renderConn() {
   if (!current) return;
   $("d-ext").textContent = mask(current.connection.external);
   $("d-int").textContent = mask(current.connection.internal);
-  $("d-reveal").textContent = revealed ? "Hide passwords" : "Show passwords";
+  $("d-reveal").innerHTML = `<svg class="ic"><use href="#i-key"/></svg>${revealed ? "Hide passwords" : "Show passwords"}`;
 }
 
 async function loadChart() {
   if (!current) return;
   const { points } = await api(`/api/databases/${current.id}/latency?hours=${currentHours}`);
   $("d-chart").innerHTML = chart(points, currentHours);
+  bindChartHover();
 }
 
 $("d-range").addEventListener("click", (e) => {
@@ -300,6 +380,7 @@ $("delete-form").addEventListener("submit", async (e) => {
   $("d-error").textContent = "";
   try {
     await api(`/api/databases/${current.id}`, { method: "DELETE", body: { confirm: $("d-confirm").value } });
+    toast(`Deleted ${current.name}`);
     location.hash = "databases";
   } catch (err) { $("d-error").textContent = err.message; }
 });
@@ -311,8 +392,10 @@ $("create-form").addEventListener("submit", async (e) => {
   const btn = e.submitter;
   btn.disabled = true;
   try {
-    const db = await api("/api/databases", { method: "POST", body: { name: $("db-name").value.trim(), engine: $("db-engine").value } });
+    const db = await api("/api/databases", { method: "POST", body: { name: $("db-name").value.trim(), engine: document.querySelector('input[name="engine"]:checked').value } });
     $("db-name").value = "";
+    $("create-db-dialog").close();
+    toast(`Created ${db.name}`);
     location.hash = `databases/${db.id}`;
   } catch (err) {
     $("create-error").textContent = err.message;
