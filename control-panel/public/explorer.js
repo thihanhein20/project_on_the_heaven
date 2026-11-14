@@ -490,29 +490,81 @@ function bindDiagram() {
     g.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      g.setPointerCapture(e.pointerId);
-      const start = { x: e.clientX, y: e.clientY, ...er.positions[name] };
-      g.classList.add("dragging");
-      const move = (ev) => {
-        er.positions[name] = {
-          x: Math.max(0, Math.round(start.x + (ev.clientX - start.x) / er.zoom)),
-          y: Math.max(0, Math.round(start.y + (ev.clientY - start.y) / er.zoom)),
-        };
-        g.setAttribute("transform", `translate(${er.positions[name].x},${er.positions[name].y})`);
-        $("er-edges").innerHTML = edgesSvg();
-        highlight(true);
-      };
-      const up = () => {
-        g.removeEventListener("pointermove", move);
-        g.removeEventListener("pointerup", up);
-        g.classList.remove("dragging");
-        store.set(`heaven.er.${db.id}`, er.positions);
-        drawDiagram(); // grow the canvas if a box was dragged past the edge
-      };
-      g.addEventListener("pointermove", move);
-      g.addEventListener("pointerup", up);
+      startDrag(g, name, e, highlight);
     });
   });
+}
+
+/** Pointer position in diagram coordinates (handles zoom and scrolling). */
+function toDiagram(svg, clientX, clientY) {
+  return new DOMPoint(clientX, clientY).matrixTransform(svg.getScreenCTM().inverse());
+}
+
+/** Keep the SVG big enough for every box while dragging, so nothing gets clipped. */
+function growCanvas() {
+  const { w, h } = bounds();
+  const svg = $("er-svg");
+  const [, , vw, vh] = svg.getAttribute("viewBox").split(" ").map(Number);
+  if (w <= vw && h <= vh) return;
+  const nw = Math.max(w, vw), nh = Math.max(h, vh);
+  svg.setAttribute("viewBox", `0 0 ${nw} ${nh}`);
+  svg.setAttribute("width", nw * er.zoom);
+  svg.setAttribute("height", nh * er.zoom);
+}
+
+function startDrag(g, name, e, highlight) {
+  const svg = $("er-svg");
+  const canvas = $("er");
+  const p0 = toDiagram(svg, e.clientX, e.clientY);
+  // Where inside the box it was grabbed, so the box stays under the cursor.
+  const grab = { x: p0.x - er.positions[name].x, y: p0.y - er.positions[name].y };
+  let moved = false;
+  let last = { x: e.clientX, y: e.clientY };
+  g.setPointerCapture(e.pointerId);
+  g.classList.add("dragging");
+
+  const place = () => {
+    const p = toDiagram(svg, last.x, last.y);
+    const next = { x: Math.max(0, Math.round(p.x - grab.x)), y: Math.max(0, Math.round(p.y - grab.y)) };
+    if (next.x === er.positions[name].x && next.y === er.positions[name].y) return;
+    moved = true;
+    er.positions[name] = next;
+    g.setAttribute("transform", `translate(${next.x},${next.y})`);
+    growCanvas();
+    $("er-edges").innerHTML = edgesSvg();
+    highlight(true);
+  };
+
+  // Scroll the canvas when the pointer is held near its edge.
+  let scrollTimer = null;
+  const autoScroll = () => {
+    const r = canvas.getBoundingClientRect();
+    const edge = 36, speed = 14;
+    const dx = last.x < r.left + edge ? -speed : last.x > r.right - edge ? speed : 0;
+    const dy = last.y < r.top + edge ? -speed : last.y > r.bottom - edge ? speed : 0;
+    if (dx || dy) {
+      canvas.scrollLeft += dx;
+      canvas.scrollTop += dy;
+      place();
+    }
+  };
+
+  const move = (ev) => {
+    last = { x: ev.clientX, y: ev.clientY };
+    place();
+    scrollTimer ??= setInterval(autoScroll, 30);
+  };
+  const end = () => {
+    clearInterval(scrollTimer);
+    g.removeEventListener("pointermove", move);
+    g.removeEventListener("pointerup", end);
+    g.removeEventListener("pointercancel", end);
+    g.classList.remove("dragging");
+    if (moved) store.set(`heaven.er.${db.id}`, er.positions);
+  };
+  g.addEventListener("pointermove", move);
+  g.addEventListener("pointerup", end);
+  g.addEventListener("pointercancel", end);
 }
 
 function setZoom(z) {
