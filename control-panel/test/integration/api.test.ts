@@ -36,6 +36,18 @@ test("health check", async () => {
   assert.deepEqual(r.body, { ok: true });
 });
 
+test("logo and app icons are served", async () => {
+  const svg = await call("GET", "/logo.svg");
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get("content-type") ?? "", /image\/svg\+xml/);
+  assert.match(svg.text, /<svg[\s\S]*<title>Heaven<\/title>/);
+  const png = await fetch(`${BASE}/apple-touch-icon.png`);
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get("content-type"), "image/png");
+  const page = await call("GET", "/");
+  assert.match(page.text, /rel="icon" href="\/logo.svg"/);
+});
+
 describe("authentication", () => {
   test("API requires login", async () => {
     assert.equal((await call("GET", "/api/databases")).status, 401);

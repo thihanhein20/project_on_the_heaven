@@ -1,3 +1,5 @@
+<p align="center"><img src="control-panel/public/logo.svg" width="120" alt="Heaven logo" /></p>
+
 # Heaven: your own database platform
 
 A small self-hosted "database as a service" for your personal apps. It runs on your own

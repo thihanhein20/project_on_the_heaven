@@ -4,7 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Heaven</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232a78d6'/><ellipse cx='16' cy='10' rx='8' ry='3' fill='none' stroke='white' stroke-width='2'/><path d='M8 10v12c0 1.7 3.6 3 8 3s8-1.3 8-3V10M8 16c0 1.7 3.6 3 8 3s8-1.3 8-3' fill='none' stroke='white' stroke-width='2'/></svg>" />
+  <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="theme-color" content="#0b1630" />
   <script>
     // Apply the saved theme before first paint (no flash). Falls back to the system setting.
     try { const t = localStorage.getItem("heaven.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
@@ -14,7 +16,6 @@
 <body>
   <!-- Icon set (stroke icons, 24px grid) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-logo" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></symbol>
     <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.2h7a2 2 0 0 1 2 2v8.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -40,7 +41,7 @@
   <main id="login-view" class="login" hidden>
     <form id="login-form" class="login-card">
       <div class="login-brand">
-        <span class="logo-mark"><svg class="ic"><use href="#i-logo"/></svg></span>
+        <img class="logo-mark" src="/logo.svg" alt="" />
         <div>
           <h1>Heaven</h1>
           <p class="muted">Your own databases and file storage</p>
@@ -57,7 +58,7 @@
   <div id="app-view" hidden>
     <aside class="sidebar">
       <div class="brand">
-        <span class="logo-mark small"><svg class="ic"><use href="#i-logo"/></svg></span>
+        <img class="logo-mark small" src="/logo.svg" alt="" />
         <span>Heaven</span>
       </div>
       <nav class="tabs" aria-label="Sections">
