@@ -2,3 +2,4 @@
 node_modules/
 dist/
 backups/
+control-panel/test-results/

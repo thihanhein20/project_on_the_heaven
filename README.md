@@ -150,6 +150,14 @@ MongoDB commands are read as data, never executed as JavaScript on Heaven's serv
 `updateOne/Many`, `replaceOne`, `deleteOne/Many`, `countDocuments`, `distinct`, `createIndex`,
 `getIndexes`, `drop`, `db.createCollection(...)`, `db.runCommand(...)` and `show collections`.
 
+## Tests and automatic deployment
+
+Every push to `claude/dev` and every pull request into `main` runs CI: type-checks, unit tests,
+integration tests against a real Docker stack, and browser tests of the dashboard. When CI passes
+on `main` (after a merge), the **Deploy** workflow backs up the server, uploads the new version,
+rebuilds it and checks its health, rolling back automatically if something is wrong.
+Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
+
 ## How it's put together
 
 | Path | What |

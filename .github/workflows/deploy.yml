@@ -1,0 +1,100 @@
+name: Deploy
+
+# Runs after CI passes on main (i.e. after a PR is merged), or by hand from the
+# Actions tab (e.g. to redeploy or roll back to an older commit).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA to deploy
+        default: main
+        required: true
+
+# Never run two deploys at once; never cancel one halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to server
+    # Only after a successful CI run caused by a push to main (not a PR run).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - name: Check deploy settings
+        id: cfg
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::notice::Deploy skipped: add the DEPLOY_HOST, DEPLOY_USER and DEPLOY_SSH_KEY repository secrets to enable it (see docs/CI_CD.md)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the release
+        if: steps.cfg.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+
+      - name: Set up SSH
+        if: steps.cfg.outputs.enabled == 'true'
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          PORT="${DEPLOY_PORT:-22}"
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS is not set: trusting the server key seen now. Set it to pin the server's identity (see docs/CI_CD.md)."
+            ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" > ~/.ssh/known_hosts
+          fi
+          {
+            echo "Host heaven"
+            echo "  HostName $DEPLOY_HOST"
+            echo "  User $DEPLOY_USER"
+            echo "  Port $PORT"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  BatchMode yes"
+            echo "  ServerAliveInterval 30"
+          } > ~/.ssh/config
+          echo "DIR=${DEPLOY_PATH:-heaven}" >> "$GITHUB_ENV"
+          echo "REV=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Prepare server (checks, backup, snapshot for rollback)
+        if: steps.cfg.outputs.enabled == 'true'
+        run: ssh heaven "bash -s -- '$DIR' prepare '$REV'" < scripts/deploy-remote.sh
+
+      - name: Upload the new release
+        if: steps.cfg.outputs.enabled == 'true'
+        run: |
+          rsync -az --delete \
+            --exclude .git --exclude .github --exclude .env --exclude backups --exclude .previous \
+            --exclude .deployed-revision --exclude node_modules --exclude dist --exclude test-results \
+            ./ "heaven:$DIR/"
+
+      - name: Build, start and health-check (automatic rollback on failure)
+        if: steps.cfg.outputs.enabled == 'true'
+        run: ssh heaven "bash -s -- '$DIR' activate '$REV'" < scripts/deploy-remote.sh
+
+      - name: Summary
+        if: steps.cfg.outputs.enabled == 'true'
+        run: echo "### Deployed \`$REV\` to $DEPLOY_HOST" >> "$GITHUB_STEP_SUMMARY"
