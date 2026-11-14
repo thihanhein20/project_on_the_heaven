@@ -32,6 +32,7 @@
     </header>
 
     <main class="container" id="tab-databases">
+     <div id="db-home">
       <section class="panel">
         <h2>New database</h2>
         <form id="create-form" class="create-form">
@@ -54,6 +55,101 @@
         <div id="db-list" class="grid"></div>
         <p id="empty" class="muted" hidden>No databases yet. Create one above.</p>
       </section>
+     </div>
+
+      <!-- One database: overview, tables, diagram, query console -->
+      <div id="db-page" hidden>
+        <div class="page-head">
+          <a href="#databases" class="back">&larr; Databases</a>
+          <div class="title-row">
+            <h1 id="d-name"></h1>
+            <span id="d-engine" class="badge"></span>
+            <span id="d-status" class="status"></span>
+          </div>
+        </div>
+        <nav class="subtabs" id="d-tabs" aria-label="Database sections">
+          <a data-sub="overview">Overview</a>
+          <a data-sub="tables" id="tab-label-tables">Tables</a>
+          <a data-sub="diagram">Diagram</a>
+          <a data-sub="query">Query</a>
+        </nav>
+
+        <section id="pane-overview" class="panel pane">
+          <div class="stats" id="d-stats"></div>
+
+          <h3>Latency (ms)</h3>
+          <div class="range" id="d-range">
+            <button data-hours="1">1h</button>
+            <button data-hours="24" class="active">24h</button>
+            <button data-hours="168">7d</button>
+            <button id="d-check" class="ghost small-btn">Check now</button>
+          </div>
+          <div id="d-chart" class="chart"></div>
+
+          <h3>Connection strings</h3>
+          <p class="muted small">Put these in your app's <code>.env</code>, e.g. <code>DATABASE_URL=...</code></p>
+          <div class="conn">
+            <label>From the internet (apps hosted elsewhere)</label>
+            <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
+            <label>From the same server (Docker network <code>heaven_net</code>)</label>
+            <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
+            <button id="d-reveal" class="ghost small-btn">Show passwords</button>
+          </div>
+
+          <div id="d-failures"></div>
+
+          <h3 class="danger-title">Danger zone</h3>
+          <form id="delete-form" class="delete-form">
+            <input id="d-confirm" placeholder="type the name to delete" autocomplete="off" />
+            <button type="submit" class="danger">Delete database</button>
+          </form>
+          <p id="d-error" class="error" role="alert"></p>
+        </section>
+
+        <section id="pane-tables" class="pane" hidden>
+          <div class="explorer">
+            <aside class="panel t-side">
+              <div class="t-side-head">
+                <input id="t-filter" placeholder="Filter…" autocomplete="off" />
+                <button id="t-refresh" class="ghost small-btn" title="Reload structure">Reload</button>
+              </div>
+              <div id="t-list" class="t-list"></div>
+            </aside>
+            <div id="t-detail" class="panel t-detail"></div>
+          </div>
+        </section>
+
+        <section id="pane-diagram" class="pane" hidden>
+          <div class="er-toolbar">
+            <span id="er-note" class="muted small"></span>
+            <div class="er-buttons">
+              <button id="er-zoom-out" class="small-btn" title="Zoom out">−</button>
+              <button id="er-fit" class="small-btn">Fit</button>
+              <button id="er-zoom-in" class="small-btn" title="Zoom in">+</button>
+              <button id="er-reset" class="ghost small-btn">Auto layout</button>
+              <button id="er-download" class="ghost small-btn">Download SVG</button>
+            </div>
+          </div>
+          <div id="er" class="er-canvas panel"></div>
+        </section>
+
+        <section id="pane-query" class="pane" hidden>
+          <div class="console panel">
+            <div class="console-top">
+              <span id="q-hint" class="muted small"></span>
+              <select id="q-history" aria-label="Recent queries"><option value="">History…</option></select>
+            </div>
+            <textarea id="q-input" spellcheck="false" autocapitalize="off" autocomplete="off" rows="6"></textarea>
+            <div class="console-actions">
+              <button id="q-run" class="primary">Run</button>
+              <span class="muted small kbd-hint">Ctrl / ⌘ + Enter</span>
+              <span id="q-status" class="muted small"></span>
+            </div>
+            <div id="q-examples" class="chips"></div>
+          </div>
+          <div id="q-results" class="q-results"></div>
+        </section>
+      </div>
     </main>
 
     <!-- Storage -->
@@ -135,46 +231,6 @@
   </dialog>
 
   <!-- Detail drawer -->
-  <dialog id="detail" class="drawer">
-    <div class="drawer-head">
-      <div>
-        <h2 id="d-name"></h2>
-        <span id="d-engine" class="badge"></span>
-        <span id="d-status" class="status"></span>
-      </div>
-      <button class="ghost" data-close>Close</button>
-    </div>
-
-    <div class="stats" id="d-stats"></div>
-
-    <h3>Latency (ms)</h3>
-    <div class="range" id="d-range">
-      <button data-hours="1">1h</button>
-      <button data-hours="24" class="active">24h</button>
-      <button data-hours="168">7d</button>
-      <button id="d-check" class="ghost small-btn">Check now</button>
-    </div>
-    <div id="d-chart" class="chart"></div>
-
-    <h3>Connection strings</h3>
-    <p class="muted small">Put these in your app's <code>.env</code>, e.g. <code>DATABASE_URL=...</code></p>
-    <div class="conn">
-      <label>From the internet (apps hosted elsewhere)</label>
-      <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
-      <label>From the same server (Docker network <code>heaven_net</code>)</label>
-      <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
-      <button id="d-reveal" class="ghost small-btn">Show passwords</button>
-    </div>
-
-    <div id="d-failures"></div>
-
-    <h3 class="danger-title">Danger zone</h3>
-    <form id="delete-form" class="delete-form">
-      <input id="d-confirm" placeholder="type the name to delete" autocomplete="off" />
-      <button type="submit" class="danger">Delete database</button>
-    </form>
-    <p id="d-error" class="error" role="alert"></p>
-  </dialog>
 
   <script src="/app.js" type="module"></script>
 </body>

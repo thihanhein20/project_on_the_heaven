@@ -1,11 +1,13 @@
 import { $, api, copyWithFeedback, esc, onUnauthorized } from "./common.js";
+import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
 
 const SLOW_MS = 100;
 const REFRESH_MS = 15000;
 
 let refreshTimer = null;
-let current = null; // database open in the drawer
+let current = null; // database whose page is open
+let currentSub = "overview";
 let currentHours = 24;
 let revealed = false;
 
@@ -46,7 +48,8 @@ function showApp() {
   refreshTimer = setInterval(refresh, REFRESH_MS);
 }
 
-// Tabs live in the URL hash: #databases, #storage, #storage/<bucket>/<folder...>
+// Everything lives in the URL hash:
+//   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>
 function route() {
   const [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
   const storage = tab === "storage";
@@ -55,8 +58,43 @@ function route() {
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.setAttribute("aria-current", a.getAttribute("href") === `#${storage ? "storage" : "databases"}` ? "page" : "false"),
   );
-  if (storage) showStorage(rest.map(decodeURIComponent));
-  else refresh();
+  if (storage) return showStorage(rest.map(decodeURIComponent));
+  if (rest[0]) return showDbPage(rest[0], rest[1] || "overview");
+  showHome();
+}
+
+function showHome() {
+  current = null;
+  $("db-page").hidden = true;
+  $("db-home").hidden = false;
+  refresh();
+}
+
+const SUBS = ["overview", "tables", "diagram", "query"];
+
+async function showDbPage(id, sub) {
+  if (!SUBS.includes(sub)) sub = "overview";
+  const fresh = current?.id !== id;
+  currentSub = sub;
+  $("db-home").hidden = true;
+  $("db-page").hidden = false;
+  document.querySelectorAll("#d-tabs a").forEach((a) => {
+    a.href = `#databases/${id}/${a.dataset.sub}`;
+    a.setAttribute("aria-current", a.dataset.sub === sub ? "page" : "false");
+  });
+  for (const s of SUBS) $(`pane-${s}`).hidden = s !== sub;
+  if (fresh) {
+    revealed = false;
+    currentHours = 24;
+    $("d-confirm").value = "";
+    $("d-error").textContent = "";
+    document.querySelectorAll("#d-range [data-hours]").forEach((b) => b.classList.toggle("active", b.dataset.hours === "24"));
+    $("d-name").textContent = "";
+    await loadDetail(id);
+  } else if (sub === "overview") {
+    await loadDetail(id);
+  }
+  if (current && sub !== "overview") showExplorer(sub, current);
 }
 
 window.addEventListener("hashchange", () => {
@@ -64,6 +102,7 @@ window.addEventListener("hashchange", () => {
 });
 onUnauthorized(() => showLogin());
 initStorage();
+initExplorer();
 
 // ---------- sparkline / chart ----------
 function sparkline(points) {
@@ -140,6 +179,10 @@ function niceMax(v) {
 // ---------- list ----------
 async function refresh() {
   if ($("tab-databases").hidden) return;
+  if (!$("db-page").hidden) {
+    if (current && currentSub === "overview") loadDetail(current.id); // keep latency fresh
+    return;
+  }
   let dbs;
   try { dbs = await api("/api/databases"); } catch { return; }
   $("empty").hidden = dbs.length > 0;
@@ -169,26 +212,14 @@ async function refresh() {
       </div>
     </button>`;
   }).join("");
-
-  if (current && $("detail").open) loadDetail(current.id);
 }
 
 $("db-list").addEventListener("click", (e) => {
   const card = e.target.closest(".card");
-  if (card) openDetail(card.dataset.id);
+  if (card) location.hash = `databases/${card.dataset.id}`;
 });
 
-// ---------- detail ----------
-async function openDetail(id) {
-  revealed = false;
-  currentHours = 24;
-  $("d-confirm").value = "";
-  $("d-error").textContent = "";
-  document.querySelectorAll("#d-range [data-hours]").forEach((b) => b.classList.toggle("active", b.dataset.hours === "24"));
-  if (!$("detail").open) $("detail").showModal(); // open first so the chart can measure its width
-  await loadDetail(id);
-}
-
+// ---------- overview ----------
 function mask(url) {
   return revealed ? url : url.replace(/(:\/\/[^:]+:)[^@]+@/, "$1••••••••@");
 }
@@ -201,6 +232,7 @@ async function loadDetail(id) {
     const st = statusOf(lat);
     $("d-name").textContent = db.name;
     $("d-engine").textContent = engineLabel(db.engine);
+    $("tab-label-tables").textContent = db.engine === "mongo" ? "Collections" : "Tables";
     $("d-status").className = `status ${st.cls}`;
     $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
     $("d-stats").innerHTML = [
@@ -261,9 +293,6 @@ document.querySelectorAll("[data-copy]").forEach((btn) =>
   }),
 );
 
-document.querySelector("[data-close]").addEventListener("click", () => $("detail").close());
-$("detail").addEventListener("close", () => { current = null; });
-$("detail").addEventListener("click", (e) => { if (e.target === $("detail")) $("detail").close(); });
 
 $("delete-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -271,8 +300,7 @@ $("delete-form").addEventListener("submit", async (e) => {
   $("d-error").textContent = "";
   try {
     await api(`/api/databases/${current.id}`, { method: "DELETE", body: { confirm: $("d-confirm").value } });
-    $("detail").close();
-    refresh();
+    location.hash = "databases";
   } catch (err) { $("d-error").textContent = err.message; }
 });
 
@@ -285,8 +313,7 @@ $("create-form").addEventListener("submit", async (e) => {
   try {
     const db = await api("/api/databases", { method: "POST", body: { name: $("db-name").value.trim(), engine: $("db-engine").value } });
     $("db-name").value = "";
-    await refresh();
-    openDetail(db.id);
+    location.hash = `databases/${db.id}`;
   } catch (err) {
     $("create-error").textContent = err.message;
   } finally {

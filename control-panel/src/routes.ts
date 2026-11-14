@@ -3,6 +3,7 @@ import { z } from "zod";
 import { checkPassword, isAuthenticated, issueSession, loginBlocked, noteLoginFailure, requireAuth, SESSION_COOKIE } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
+import { getSchema, runQuery } from "./explorer.js";
 import { engines } from "./engines/index.js";
 import {
   type DatabaseRecord,
@@ -134,6 +135,32 @@ export async function registerRoutes(app: FastifyInstance) {
       const db = await getDatabase(id);
       if (!db) return reply.code(404).send({ error: "Not found" });
       return checkDatabase(db);
+    });
+
+    // ---- explorer: tables, relationships and a query console (runs as the database's own user) ----
+    api.get("/api/databases/:id/schema", async (req, reply) => {
+      const { id } = idParams.parse(req.params);
+      const db = await getDatabase(id);
+      if (!db) return reply.code(404).send({ error: "Not found" });
+      try {
+        return await getSchema(db);
+      } catch (err) {
+        return reply.code(502).send({ error: `Could not read the schema: ${(err as Error).message}` });
+      }
+    });
+
+    api.post("/api/databases/:id/query", async (req, reply) => {
+      const { id } = idParams.parse(req.params);
+      const { query } = z.object({ query: z.string().trim().min(1, "Type a query first").max(100_000) }).parse(req.body);
+      const db = await getDatabase(id);
+      if (!db) return reply.code(404).send({ error: "Not found" });
+      try {
+        return await runQuery(db, query);
+      } catch (err) {
+        // Errors from the database itself (syntax, missing table, ...) go back to the console as-is.
+        const e = err as Error & { position?: string; hint?: string; detail?: string };
+        return reply.code(400).send({ error: e.message, position: e.position ? Number(e.position) : undefined, hint: e.hint, detail: e.detail });
+      }
     });
 
     api.get("/api/databases/:id/latency", async (req, reply) => {

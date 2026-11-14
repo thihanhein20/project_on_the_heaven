@@ -9,6 +9,9 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **File storage**: a Google-Drive-style file browser plus an upload/download API. Each project
   gets its own **bucket** (folder space) with its own API key. Your apps upload a file and save
   the returned path in their database.
+- **Database explorer**: for each database, see its tables (or MongoDB collections) with columns,
+  types and keys, preview the data, view an **ER diagram** of the relationships, and run queries in a
+  built-in **query console** (SQL for PostgreSQL, mongosh-style commands for MongoDB).
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
@@ -128,6 +131,25 @@ Files are stored on the droplet's disk in the `heaven_files` Docker volume. Uplo
 to a temporary file and then moved into place, so a failed upload never leaves half a file.
 The maximum size per file is `MAX_UPLOAD_MB` (default 500).
 
+## Database explorer
+
+Click a database on the dashboard to open its page:
+
+| Tab | What you get |
+|---|---|
+| **Overview** | Latency stats and chart, connection strings, delete |
+| **Tables** / **Collections** | Every table with columns, types, nullability, defaults, primary/foreign/unique keys, what it references and what references it, plus a 50-row data preview. For MongoDB, fields are inferred from a sample of 50 documents. |
+| **Diagram** | ER diagram: foreign keys drawn with crow's-foot (many) and bar (one) ends. Drag tables to arrange (remembered per browser), zoom, auto-layout, download as SVG. MongoDB links are guessed from names like `userId` → `users` and drawn dashed. |
+| **Query** | Console with history, `Ctrl/⌘ + Enter` to run (or run just the selected text), results grid with CSV download, errors pointing at the exact line and column |
+
+The console and explorer always connect as **that database's own user**, so they can only see and
+change that one database. Each run is its own session (a `BEGIN` in one run doesn't carry over to
+the next), statements time out after 30 seconds, and at most 1,000 rows are returned per result.
+MongoDB commands are read as data, never executed as JavaScript on Heaven's server. Supported:
+`find` (with `sort`, `skip`, `limit`, `project`), `findOne`, `aggregate`, `insertOne/Many`,
+`updateOne/Many`, `replaceOne`, `deleteOne/Many`, `countDocuments`, `distinct`, `createIndex`,
+`getIndexes`, `drop`, `db.createCollection(...)`, `db.runCommand(...)` and `show collections`.
+
 ## How it's put together
 
 | Path | What |
@@ -136,6 +158,7 @@ The maximum size per file is `MAX_UPLOAD_MB` (default 500).
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |
 | `control-panel/src/storage*.ts` | File storage: safe path handling, upload/download, signed links, bucket API |
+| `control-panel/src/explorer.ts`, `mongo-shell.ts` | Schema reading, query console, mongosh-style command parser |
 | `control-panel/public/` | Dashboard (plain HTML/CSS/JS, no build step) |
 | `scripts/` | `init-env.sh`, `backup.sh`, `restore.sh` |
 
@@ -166,6 +189,8 @@ dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
 | `GET` | `/api/databases/:id` | Details, connection strings, recent failures |
 | `GET` | `/api/databases/:id/latency?hours=24` | Time series for charts |
 | `POST` | `/api/databases/:id/check` | Run a check now |
+| `GET` | `/api/databases/:id/schema` | Tables/collections, columns, keys and relationships |
+| `POST` | `/api/databases/:id/query` | `{"query": "SELECT ..."}` or `{"query": "db.users.find({})"}`; runs as that database's own user |
 | `DELETE` | `/api/databases/:id` | Body `{"confirm": "<name>"}`; drops the database and its user |
 | `GET` | `/healthz` | Liveness |
 
