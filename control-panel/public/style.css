@@ -156,13 +156,10 @@ button.block { width: 100%; }
 .login-card input { width: 100%; }
 .login-card button { margin-top: 16px; }
 .logo-mark {
-  display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: #fff;
-  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--mongo)));
-  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+  display: block; width: 52px; height: 52px; border-radius: 14px; flex: none;
+  box-shadow: 0 8px 20px -8px rgba(31, 99, 224, .65);
 }
-.logo-mark .ic { width: 24px; height: 24px; stroke-width: 2; }
-.logo-mark.small { width: 30px; height: 30px; border-radius: 9px; }
-.logo-mark.small .ic { width: 18px; height: 18px; }
+.logo-mark.small { width: 32px; height: 32px; border-radius: 9px; box-shadow: none; }
 
 /* =====================================================================
    App shell: sidebar + content
