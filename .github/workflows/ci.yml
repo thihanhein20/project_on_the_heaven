@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main, claude/dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Build & unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: control-panel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: control-panel/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Check dashboard scripts parse
+        run: for f in public/*.js; do node --check "$f"; done
+
+      - name: Check shell scripts parse
+        working-directory: .
+        run: for f in scripts/*.sh scripts/tests/*.sh infra/certs/generate.sh .devcontainer/start.sh; do bash -n "$f"; done
+
+      - name: Deploy script tests (with a stand-in docker)
+        working-directory: .
+        run: bash scripts/tests/deploy-remote.test.sh
+
+      - name: Validate docker-compose.yml
+        working-directory: .
+        run: cp .env.example .env && docker compose config --quiet && rm .env
+
+      - name: Unit tests
+        run: npm run test:unit
+
+  integration:
+    name: Integration & browser tests
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: control-panel/package-lock.json
+
+      - name: Install dependencies
+        working-directory: control-panel
+        run: npm ci
+
+      - name: Create .env for the test stack
+        run: |
+          ./scripts/init-env.sh localhost > /dev/null
+          sed -i 's/^COOKIE_SECURE=.*/COOKIE_SECURE=false/' .env
+
+      - name: Build and start Heaven (Postgres, MongoDB, panel)
+        run: docker compose up -d --build postgres mongo panel
+
+      - name: Wait until the panel is healthy
+        run: |
+          for i in $(seq 1 90); do
+            curl -fsS http://localhost:8080/healthz && exit 0
+            sleep 2
+          done
+          echo "::error::Panel did not become healthy"
+          exit 1
+
+      - name: Integration tests (API, databases, storage)
+        working-directory: control-panel
+        run: |
+          set -a; . ../.env; set +a
+          BASE_URL=http://localhost:8080 npm run test:integration
+
+      - name: Install Chromium for browser tests
+        working-directory: control-panel
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests (dashboard)
+        working-directory: control-panel
+        run: |
+          set -a; . ../.env; set +a
+          BASE_URL=http://localhost:8080 npm run test:e2e
+
+      - name: Show service logs
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 200
+
+      - name: Upload screenshots of failed browser steps
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: control-panel/test-results/
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

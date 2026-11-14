@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Runs ON THE SERVER, called over SSH by .github/workflows/deploy.yml:
+#   bash -s -- <deploy-dir> <phase> [revision] < scripts/deploy-remote.sh
+#
+# prepare   checks Docker, backs up the running databases and files, and keeps a
+#           copy of the current code in .previous/ so a bad release can be undone.
+# activate  rebuilds and restarts the stack with the new code, waits for the
+#           health check, and rolls back to .previous/ automatically if it fails.
+set -euo pipefail
+
+DIR="${1:?deploy directory}"
+PHASE="${2:?phase: prepare | activate}"
+REVISION="${3:-unknown}"
+HEALTH_URL="${HEAVEN_HEALTH_URL:-http://127.0.0.1:8080/healthz}"
+HEALTH_TRIES="${HEAVEN_HEALTH_TRIES:-60}" # x 3 s
+
+mkdir -p "$DIR"
+cd "$DIR"
+
+log() { echo "[deploy] $*"; }
+
+healthy() {
+  for _ in $(seq 1 "$HEALTH_TRIES"); do
+    curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1 && return 0
+    sleep 3
+  done
+  return 1
+}
+
+case "$PHASE" in
+  prepare)
+    command -v docker >/dev/null || { echo "::error::Docker is not installed on the server (curl -fsSL https://get.docker.com | sh)"; exit 1; }
+    docker compose version >/dev/null || { echo "::error::'docker compose' is not available for user $(whoami)"; exit 1; }
+    command -v rsync >/dev/null || { echo "::error::rsync is not installed on the server (sudo apt-get install -y rsync)"; exit 1; }
+    docker info >/dev/null 2>&1 || { echo "::error::User $(whoami) cannot use Docker. Add it to the docker group: sudo usermod -aG docker $(whoami)"; exit 1; }
+
+    if [ -f .env ] && [ -n "$(docker compose ps -q postgres 2>/dev/null)" ]; then
+      log "backing up databases and files before deploying"
+      ./scripts/backup.sh
+    else
+      log "no running stack yet: skipping the pre-deploy backup"
+    fi
+
+    if [ -f docker-compose.yml ]; then
+      log "saving the current release to .previous/ for rollback"
+      mkdir -p .previous
+      rsync -a --delete --exclude .env --exclude backups --exclude .previous ./ .previous/
+    fi
+    ;;
+
+  activate)
+    if [ ! -f .env ]; then
+      echo "::error::No .env on the server yet. One-time setup: ssh in, run 'cd $DIR && ./scripts/init-env.sh', review .env, then run the Deploy workflow again."
+      exit 1
+    fi
+
+    log "building and starting release $REVISION"
+    if docker compose up -d --build --remove-orphans && healthy; then
+      echo "$REVISION" > .deployed-revision
+      log "release $REVISION is live and healthy"
+      docker compose ps
+      exit 0
+    fi
+
+    echo "::error::Release $REVISION failed its health check"
+    docker compose ps || true
+    docker compose logs --tail 80 panel || true
+
+    if [ -d .previous ] && [ -f .previous/docker-compose.yml ]; then
+      log "rolling back to the previous release ($(cat .deployed-revision 2>/dev/null || echo unknown))"
+      rsync -a --delete --exclude .env --exclude backups --exclude .previous .previous/ ./
+      if docker compose up -d --build --remove-orphans && healthy; then
+        log "rollback complete: the previous release is running again"
+      else
+        echo "::error::Rollback also failed: check the server by hand (docker compose logs)"
+      fi
+    fi
+    exit 1
+    ;;
+
+  *)
+    echo "unknown phase: $PHASE" >&2
+    exit 2
+    ;;
+esac

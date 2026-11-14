@@ -1,0 +1,162 @@
+/**
+ * Browser tests: click through the dashboard like a person would.
+ *   BASE_URL=http://localhost:8080 ADMIN_PASSWORD=... npm run test:e2e
+ * On failure a screenshot is saved to test-results/.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { after, before, describe, test } from "node:test";
+import { chromium, type Browser, type Page } from "playwright";
+
+const BASE = process.env.BASE_URL ?? "http://localhost:8080";
+const PASSWORD = process.env.ADMIN_PASSWORD;
+if (!PASSWORD) throw new Error("Set ADMIN_PASSWORD (e.g. source the stack's .env)");
+const RUN = Date.now().toString(36);
+const DB = `e2e_pg_${RUN}`;
+const BUCKET = `e2e-files-${RUN}`;
+
+let browser: Browser;
+let page: Page;
+const pageErrors: string[] = [];
+
+async function shot(name: string) {
+  mkdirSync("test-results", { recursive: true });
+  await page.screenshot({ path: `test-results/${name}.png`, fullPage: true }).catch(() => {});
+}
+
+/** Wraps a step so a failing step leaves a screenshot behind. */
+function step(name: string, fn: () => Promise<void>) {
+  return test(name, async () => {
+    try {
+      await fn();
+    } catch (err) {
+      await shot(name.replace(/\W+/g, "-"));
+      throw err;
+    }
+  });
+}
+
+before(async () => {
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page.setDefaultTimeout(15_000);
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  page.on("console", (m) => {
+    // 4xx responses we trigger on purpose show up as console errors; real script errors don't contain a status.
+    if (m.type() === "error" && !/status of 4\d\d/.test(m.text())) pageErrors.push(m.text());
+  });
+});
+
+after(async () => {
+  // Clean up through the API in case a test stopped halfway.
+  const headers = { Authorization: `Bearer ${PASSWORD}`, "Content-Type": "application/json" };
+  const dbs = await (await fetch(`${BASE}/api/databases`, { headers })).json().catch(() => []);
+  for (const d of dbs as { id: string; name: string }[]) {
+    if (d.name === DB) await fetch(`${BASE}/api/databases/${d.id}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: DB }) });
+  }
+  await fetch(`${BASE}/api/buckets/${BUCKET}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: BUCKET }) }).catch(() => {});
+  await browser?.close();
+});
+
+describe("dashboard", () => {
+  step("wrong password shows an error", async () => {
+    await page.goto(`${BASE}/`);
+    await page.fill("#password", "not-the-password");
+    await page.press("#password", "Enter");
+    await page.locator("#login-error", { hasText: "Wrong password" }).waitFor();
+  });
+
+  step("log in", async () => {
+    await page.fill("#password", PASSWORD!);
+    await page.press("#password", "Enter");
+    await page.locator("#home-stats .stat").first().waitFor();
+    assert.equal(await page.locator("#home-stats .stat").count(), 4);
+  });
+
+  step("create a PostgreSQL database from the New database dialog", async () => {
+    await page.click('#db-home .page-header [data-open="create-db-dialog"]');
+    await page.fill("#db-name", DB);
+    await page.check('input[name="engine"][value="postgres"]');
+    await page.click('#create-form button[type="submit"]');
+    await page.locator("#d-name", { hasText: DB }).waitFor();
+    await page.locator(".toast", { hasText: `Created ${DB}` }).waitFor();
+    assert.equal(await page.evaluate(() => (document.getElementById("create-db-dialog") as HTMLDialogElement).open), false);
+    await page.locator("#d-stats .stat").first().waitFor();
+    assert.match((await page.textContent("#d-ext")) ?? "", /postgresql:\/\/.*••••/); // password hidden by default
+  });
+
+  step("query console: create tables and read them back", async () => {
+    await page.click('#d-tabs a[data-sub="query"]');
+    await page.fill("#q-input", `CREATE TABLE authors (id serial PRIMARY KEY, name text);
+CREATE TABLE books (id serial PRIMARY KEY, author_id int REFERENCES authors(id), title text);
+INSERT INTO authors (name) VALUES ('Aye');
+INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
+    await page.press("#q-input", "Control+Enter");
+    await page.locator("#q-status", { hasText: "4 statements" }).waitFor();
+    await page.fill("#q-input", "SELECT b.title, a.name FROM books b JOIN authors a ON a.id = b.author_id;");
+    await page.click("#q-run");
+    await page.locator("#q-results .data-grid td", { hasText: "Heaven" }).waitFor();
+  });
+
+  step("query console shows errors with their position", async () => {
+    await page.fill("#q-input", "SELECT titel FROM books;");
+    await page.click("#q-run");
+    await page.locator(".q-error", { hasText: 'column "titel" does not exist' }).waitFor();
+    assert.match((await page.textContent(".q-error .caret")) ?? "", /line 1, column 8/);
+  });
+
+  step("tables tab lists the tables with their relationship", async () => {
+    await page.click('#d-tabs a[data-sub="tables"]');
+    await page.click('.t-item[data-table="books"]');
+    await page.locator("#t-detail .key.fk", { hasText: "authors" }).waitFor();
+    await page.locator("#t-preview .data-grid td", { hasText: "Heaven" }).waitFor();
+  });
+
+  step("diagram draws both tables and the foreign key", async () => {
+    await page.click('#d-tabs a[data-sub="diagram"]');
+    await page.locator('#er-svg .er-table[data-name="books"]').waitFor();
+    assert.equal(await page.locator("#er-svg .er-table").count(), 2);
+    assert.equal(await page.locator("#er-svg .er-edge").count(), 1);
+  });
+
+  step("theme choice is remembered", async () => {
+    await page.click('[data-theme-choice="dark"]');
+    await page.reload();
+    await page.locator("#d-name").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+    await page.click('[data-theme-choice="system"]');
+  });
+
+  step("delete the database from the danger zone", async () => {
+    await page.goto(`${BASE}/#databases`);
+    await page.locator(`#db-list .card:has-text("${DB}")`).click();
+    await page.locator("#d-name", { hasText: DB }).waitFor();
+    await page.fill("#d-confirm", DB);
+    await page.click('#delete-form button[type="submit"]');
+    await page.locator(".toast", { hasText: `Deleted ${DB}` }).waitFor();
+    await page.locator("#db-home").waitFor();
+    assert.equal(await page.locator(`#db-list .card:has-text("${DB}")`).count(), 0);
+  });
+
+  step("storage: create a bucket, upload a file, delete the bucket", async () => {
+    await page.click('.tabs a[href="#storage"]');
+    await page.click('#buckets-view [data-open="create-bucket-dialog"]');
+    await page.fill("#bucket-name", BUCKET);
+    await page.click('#bucket-form button[type="submit"]');
+    await page.locator("#bucket-settings[open] #s-name", { hasText: BUCKET }).waitFor();
+    assert.match((await page.textContent("#s-key")) ?? "", /^hvn_/);
+    await page.click("[data-close-settings]");
+
+    await page.setInputFiles("#file-input", { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await page.locator('#file-list .fname', { hasText: "notes.txt" }).waitFor();
+
+    await page.click("#open-settings");
+    await page.fill("#s-confirm", BUCKET);
+    await page.click("#bucket-delete-form button");
+    await page.locator(".toast", { hasText: `Deleted bucket ${BUCKET}` }).waitFor();
+  });
+
+  test("no JavaScript errors on any page", () => {
+    assert.deepEqual(pageErrors, []);
+  });
+});
