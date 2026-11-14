@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Creates .env with strong random secrets. Run once on the server.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -f .env ]; then
+  echo ".env already exists, not overwriting." >&2
+  exit 1
+fi
+
+rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+
+public_host="${1:-$(curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || echo localhost)}"
+admin_password="$(rand 24)"
+
+sed \
+  -e "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${admin_password}|" \
+  -e "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|" \
+  -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand 32)|" \
+  -e "s|^MONGO_ROOT_PASSWORD=.*|MONGO_ROOT_PASSWORD=$(rand 32)|" \
+  -e "s|^PUBLIC_HOST=.*|PUBLIC_HOST=${public_host}|" \
+  .env.example > .env
+chmod 600 .env
+
+echo "Created .env (PUBLIC_HOST=${public_host})"
+echo "Dashboard admin password: ${admin_password}"
+echo "Save it in your password manager. It is also stored in .env."

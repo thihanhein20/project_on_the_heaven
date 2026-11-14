@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Heaven Databases</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><ellipse cx='16' cy='8' rx='11' ry='4' fill='%234f6bed'/><path d='M5 8v16c0 2.2 4.9 4 11 4s11-1.8 11-4V8c0 2.2-4.9 4-11 4S5 10.2 5 8z' fill='%234f6bed' opacity='.7'/></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Login -->
+  <main id="login-view" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <h1>Heaven</h1>
+      <p class="muted">Your personal database server</p>
+      <label for="password">Admin password</label>
+      <input id="password" type="password" autocomplete="current-password" required autofocus />
+      <button type="submit" class="primary">Log in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand">Heaven</div>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#databases">Databases</a>
+        <a href="#storage">Storage</a>
+      </nav>
+      <button id="logout" class="ghost">Log out</button>
+    </header>
+
+    <main class="container" id="tab-databases">
+      <section class="panel">
+        <h2>New database</h2>
+        <form id="create-form" class="create-form">
+          <input id="db-name" placeholder="name, e.g. blog_app" pattern="[a-z][a-z0-9_]{1,39}" required
+                 title="2-40 characters: lowercase letters, digits and _, starting with a letter" />
+          <select id="db-engine">
+            <option value="postgres">PostgreSQL</option>
+            <option value="mongo">MongoDB</option>
+          </select>
+          <button type="submit" class="primary">Create</button>
+        </form>
+        <p id="create-error" class="error" role="alert"></p>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>Databases</h2>
+          <span id="refresh-note" class="muted small"></span>
+        </div>
+        <div id="db-list" class="grid"></div>
+        <p id="empty" class="muted" hidden>No databases yet. Create one above.</p>
+      </section>
+    </main>
+
+    <!-- Storage -->
+    <main class="container" id="tab-storage" hidden>
+      <div id="buckets-view">
+        <section class="panel">
+          <h2>New bucket</h2>
+          <p class="muted small">A bucket is a separate file space for one project, with its own API key.</p>
+          <form id="bucket-form" class="create-form">
+            <input id="bucket-name" placeholder="name, e.g. blog-uploads" pattern="[a-z][a-z0-9_\-]{1,39}" required
+                   title="2-40 characters: lowercase letters, digits, _ and -, starting with a letter" />
+            <label class="check"><input type="checkbox" id="bucket-public" /> Public files</label>
+            <button type="submit" class="primary">Create</button>
+          </form>
+          <p id="bucket-error" class="error" role="alert"></p>
+        </section>
+        <section>
+          <div class="section-head"><h2>Buckets</h2></div>
+          <div id="bucket-list" class="grid"></div>
+          <p id="bucket-empty" class="muted" hidden>No buckets yet. Create one above.</p>
+        </section>
+      </div>
+
+      <div id="browser-view" hidden>
+        <div class="browser-head">
+          <div class="crumbs" id="crumbs"></div>
+          <div class="toolbar">
+            <button id="new-folder">New folder</button>
+            <label class="button primary" for="file-input">Upload</label>
+            <input id="file-input" type="file" multiple hidden />
+            <button id="open-settings" class="ghost">Settings &amp; API key</button>
+          </div>
+        </div>
+        <div id="uploads" class="uploads"></div>
+        <p id="browser-error" class="error" role="alert"></p>
+        <section id="dropzone" class="files panel">
+          <div class="file-row file-head"><span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
+          <div id="file-list"></div>
+          <p id="folder-empty" class="muted empty-folder" hidden>This folder is empty. Drop files here or click Upload.</p>
+          <div class="drop-hint">Drop files to upload</div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Bucket settings -->
+  <dialog id="bucket-settings" class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h2 id="s-name"></h2>
+        <span id="s-visibility" class="badge"></span>
+        <span id="s-usage" class="muted small"></span>
+      </div>
+      <button class="ghost" data-close-settings>Close</button>
+    </div>
+
+    <h3>API key</h3>
+    <p class="muted small">Your app sends it as <code>Authorization: Bearer &lt;key&gt;</code>. Keep it on the server side only, never in browser code.</p>
+    <div class="conn-row"><code id="s-key" class="secret"></code><button id="s-copy-key">Copy</button></div>
+    <div class="row-buttons">
+      <button id="s-reveal" class="ghost small-btn">Show key</button>
+      <button id="s-rotate" class="ghost small-btn">Generate new key</button>
+    </div>
+
+    <h3>Visibility</h3>
+    <label class="check"><input type="checkbox" id="s-public" />
+      Public: anyone with a file's URL can download it (listing and uploading still need the key)</label>
+
+    <h3>Use it from your app</h3>
+    <pre class="snippet"><code id="s-snippet"></code></pre>
+    <button id="s-copy-snippet" class="ghost small-btn">Copy example</button>
+
+    <h3 class="danger-title">Danger zone</h3>
+    <form id="bucket-delete-form" class="delete-form">
+      <input id="s-confirm" placeholder="type the name to delete" autocomplete="off" />
+      <button type="submit" class="danger">Delete bucket and all files</button>
+    </form>
+    <p id="s-error" class="error" role="alert"></p>
+  </dialog>
+
+  <!-- Detail drawer -->
+  <dialog id="detail" class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h2 id="d-name"></h2>
+        <span id="d-engine" class="badge"></span>
+        <span id="d-status" class="status"></span>
+      </div>
+      <button class="ghost" data-close>Close</button>
+    </div>
+
+    <div class="stats" id="d-stats"></div>
+
+    <h3>Latency (ms)</h3>
+    <div class="range" id="d-range">
+      <button data-hours="1">1h</button>
+      <button data-hours="24" class="active">24h</button>
+      <button data-hours="168">7d</button>
+      <button id="d-check" class="ghost small-btn">Check now</button>
+    </div>
+    <div id="d-chart" class="chart"></div>
+
+    <h3>Connection strings</h3>
+    <p class="muted small">Put these in your app's <code>.env</code>, e.g. <code>DATABASE_URL=...</code></p>
+    <div class="conn">
+      <label>From the internet (apps hosted elsewhere)</label>
+      <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
+      <label>From the same server (Docker network <code>heaven_net</code>)</label>
+      <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
+      <button id="d-reveal" class="ghost small-btn">Show passwords</button>
+    </div>
+
+    <div id="d-failures"></div>
+
+    <h3 class="danger-title">Danger zone</h3>
+    <form id="delete-form" class="delete-form">
+      <input id="d-confirm" placeholder="type the name to delete" autocomplete="off" />
+      <button type="submit" class="danger">Delete database</button>
+    </form>
+    <p id="d-error" class="error" role="alert"></p>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

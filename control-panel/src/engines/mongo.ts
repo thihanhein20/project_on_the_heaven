@@ -1,0 +1,82 @@
+import { MongoClient } from "mongodb";
+import { config } from "../config.js";
+import type { DatabaseRecord } from "../meta.js";
+import type { Engine } from "./types.js";
+
+function url(user: string, password: string, authSource: string): string {
+  return `mongodb://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${config.mongo.host}:${config.mongo.port}/?authSource=${authSource}`;
+}
+
+const tlsOptions = config.mongo.tls ? { tls: true, tlsAllowInvalidCertificates: true } : {};
+
+/** Root client, used for createUser / dropDatabase. */
+const admin = new MongoClient(url(config.mongo.user, config.mongo.password, "admin"), {
+  maxPoolSize: 2,
+  serverSelectionTimeoutMS: 10_000,
+  ...tlsOptions,
+});
+
+/** One persistent client per app database, authenticating as the app's own user. */
+const probes = new Map<string, MongoClient>();
+
+function probeFor(db: DatabaseRecord, password: string, timeoutMs: number): MongoClient {
+  let client = probes.get(db.id);
+  if (!client) {
+    client = new MongoClient(url(db.username, password, db.name), {
+      maxPoolSize: 1,
+      serverSelectionTimeoutMS: timeoutMs,
+      connectTimeoutMS: timeoutMs,
+      socketTimeoutMS: timeoutMs,
+      ...tlsOptions,
+    });
+    probes.set(db.id, client);
+  }
+  return client;
+}
+
+export const mongoEngine: Engine = {
+  async create(name, username, password) {
+    // In MongoDB a database exists as soon as it has a user or data; the user lives in that database.
+    await admin.db(name).command({
+      createUser: username,
+      pwd: password,
+      roles: [{ role: "dbOwner", db: name }],
+    });
+  },
+
+  async drop(name, username) {
+    const db = admin.db(name);
+    await db.command({ dropUser: username }).catch((err) => {
+      if (err?.codeName !== "UserNotFound") throw err;
+    });
+    await db.dropDatabase();
+  },
+
+  async ping(db, password, timeoutMs) {
+    const client = probeFor(db, password, timeoutMs);
+    await client.connect(); // no-op once connected
+    const start = performance.now();
+    await client.db(db.name).command({ ping: 1 }, { timeoutMS: timeoutMs });
+    return performance.now() - start;
+  },
+
+  async forget(dbId) {
+    const client = probes.get(dbId);
+    probes.delete(dbId);
+    await client?.close().catch(() => {});
+  },
+
+  connectionInfo(db, password) {
+    const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(password)}`;
+    return {
+      external: `mongodb://${auth}@${config.publicHost}:${config.publicMongoPort}/${db.name}?authSource=${db.name}&tls=true&tlsAllowInvalidCertificates=true`,
+      internal: `mongodb://${auth}@mongo:27017/${db.name}?authSource=${db.name}`,
+    };
+  },
+
+  async close() {
+    await Promise.allSettled([...probes.values()].map((c) => c.close()));
+    probes.clear();
+    await admin.close();
+  },
+};
