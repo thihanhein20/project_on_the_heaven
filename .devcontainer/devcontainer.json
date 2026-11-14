@@ -1,0 +1,21 @@
+{
+  // Test Heaven in GitHub Codespaces: a free cloud machine, nothing runs on your own computer.
+  // Code > Codespaces > Create codespace on main. Heaven starts automatically.
+  "name": "Heaven (test environment)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb"
+  },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "Heaven dashboard",
+      "onAutoForward": "notify"
+    }
+  },
+  "postStartCommand": "bash .devcontainer/start.sh"
+}

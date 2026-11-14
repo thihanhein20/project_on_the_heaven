@@ -20,6 +20,18 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
      └──(HTTPS + bucket API key)──▶ /storage/<bucket>/<path>  (files on disk) ┘
 ```
 
+## Try it in GitHub Codespaces (nothing runs on your computer)
+
+1. On the repo page, click **Code → Codespaces → Create codespace on main**.
+2. Wait a few minutes. The codespace creates `.env` with random secrets and starts
+   PostgreSQL, MongoDB and the control panel by itself (see `.devcontainer/`).
+3. Open the **PORTS** tab, find port **8080 "Heaven dashboard"**, and click the globe icon.
+4. Log in with the password printed in the terminal (or run `grep ADMIN_PASSWORD .env`).
+
+The link is private to your GitHub account. Codespaces stops itself when idle and keeps
+your data until you delete the codespace. Only the dashboard and the storage API (HTTPS)
+are reachable from outside. Database ports are not, so test apps from inside the codespace.
+
 ## Quick start (local)
 
 ```bash
@@ -193,3 +205,7 @@ POSTGRES_HOST=localhost MONGO_HOST=localhost COOKIE_SECURE=false \
   ADMIN_PASSWORD=... SECRET_KEY=... POSTGRES_USER=... POSTGRES_PASSWORD=... \
   MONGO_ROOT_USER=... MONGO_ROOT_PASSWORD=... npm run dev
 ```
+
+## Author
+
+Built and maintained by [thihanhein20](https://github.com/thihanhein20).
