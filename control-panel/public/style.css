@@ -350,7 +350,7 @@ pre.caret { margin: 8px 0 0; font-size: 12.5px; color: var(--bad); background: t
 .er-fk { fill: var(--accent); font-size: 9px; font-weight: 700; }
 /* Lines are drawn above the boxes (a line hidden behind a box would look like it starts there). */
 .er-halo { fill: none; stroke: var(--surface); stroke-width: 5; opacity: .85; pointer-events: none; }
-.er-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; transition: stroke .15s; pointer-events: visibleStroke; }
+.er-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; transition: stroke .15s; pointer-events: none; } /* never block grabbing a table */
 .er-edge.guessed { stroke-dasharray: 5 4; }
 .er-edge.hot { stroke: var(--accent); stroke-width: 2.5; }
 .er-marker { fill: none; stroke: var(--muted); stroke-width: 1.5; }
