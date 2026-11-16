@@ -5,7 +5,7 @@
 A small self-hosted "database as a service" for your personal apps. It runs on your own
 server (e.g. a DigitalOcean droplet), so no third-party database company is involved.
 
-- **PostgreSQL 17** and **MongoDB 8** servers
+- **PostgreSQL 17**, **MongoDB 8** and **Redis 8** servers
 - **Control panel** (web dashboard + API): create a database with one click. Each one gets its
   own user and password and can't see any other app's data.
 - **File storage**: a Google-Drive-style file browser plus an upload/download API. Each project
@@ -20,7 +20,7 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **Backups**: `scripts/backup.sh` dumps all databases and files; `scripts/restore.sh` restores them
 
 ```
- your apps ──(connection string)──▶ Postgres / MongoDB ◀──(ping every 30s)──┐
+ your apps ──(connection string)──▶ Postgres / MongoDB / Redis ◀──(ping every 30s)──┐
      │                                                                      control panel ◀── you (browser)
      └──(HTTPS + bucket API key)──▶ /storage/<bucket>/<path>  (files on disk) ┘
 ```
@@ -29,7 +29,7 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 
 1. On the repo page, click **Code → Codespaces → Create codespace on main**.
 2. Wait a few minutes. The codespace creates `.env` with random secrets and starts
-   PostgreSQL, MongoDB and the control panel by itself (see `.devcontainer/`).
+   PostgreSQL, MongoDB, Redis and the control panel by itself (see `.devcontainer/`).
 3. Open the **PORTS** tab, find port **8080 "Heaven dashboard"**, and click the globe icon.
 4. Log in with the password printed in the terminal (or run `grep ADMIN_PASSWORD .env`).
 
@@ -69,6 +69,15 @@ const pool = new pg.Pool({
   ssl: { rejectUnauthorized: false },
 });
 await pool.query("select now()");
+```
+
+```js
+// Redis (node-redis). Every key must start with the database's prefix, e.g. "app_cache:"
+import { createClient } from "redis";
+const redis = createClient({ url: process.env.REDIS_URL, socket: { rejectUnauthorized: false } });
+await redis.connect();
+await redis.set("app_cache:session:42", "token", { EX: 3600 });
+// ioredis can add the prefix for you: new Redis(process.env.REDIS_URL, { keyPrefix: "app_cache:", tls: { rejectUnauthorized: false } })
 ```
 
 ```js
@@ -140,13 +149,15 @@ Click a database on the dashboard to open its page:
 | Tab | What you get |
 |---|---|
 | **Overview** | Latency stats and chart, connection strings, delete |
-| **Tables** / **Collections** | Every table with columns, types, nullability, defaults, primary/foreign/unique keys, what it references and what references it, plus a 50-row data preview. For MongoDB, fields are inferred from a sample of 50 documents. |
+| **Tables** / **Collections** / **Keys** | Every table with columns, types, nullability, defaults, primary/foreign/unique keys, what it references and what references it, plus a 50-row data preview. For MongoDB, fields are inferred from a sample of 50 documents. For Redis: up to 500 keys with type, expiry and memory size, and the value of the selected key. |
 | **Diagram** | ER diagram: foreign keys drawn with crow's-foot (many) and bar (one) ends. Drag tables to arrange (remembered per browser), zoom, auto-layout, download as SVG. MongoDB links are guessed from names like `userId` → `users` and drawn dashed. |
 | **Query** | Console with history, `Ctrl/⌘ + Enter` to run (or run just the selected text), results grid with CSV download, errors pointing at the exact line and column |
 
 The console and explorer always connect as **that database's own user**, so they can only see and
 change that one database. Each run is its own session (a `BEGIN` in one run doesn't carry over to
 the next), statements time out after 30 seconds, and at most 1,000 rows are returned per result.
+Redis commands work like `redis-cli`: one per line, with "quotes" for values containing spaces. If a
+line fails, the lines before it have already run, and their results are shown with the error.
 MongoDB commands are read as data, never executed as JavaScript on Heaven's server. Supported:
 `find` (with `sort`, `skip`, `limit`, `project`), `findOne`, `aggregate`, `insertOne/Many`,
 `updateOne/Many`, `replaceOne`, `deleteOne/Many`, `countDocuments`, `distinct`, `createIndex`,
@@ -174,6 +185,12 @@ Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
 **Isolation.** For Postgres, each database gets an owner role and `CONNECT` is revoked from
 everyone else. For MongoDB, each database gets a user with `dbOwner` on that database only.
+For Redis, which has no separate databases, each database is an ACL user that may only touch keys
+and pub/sub channels starting with `<name>:`. Commands that act on the whole server or reveal other
+apps' key names are removed: `FLUSHALL`, `KEYS`, `SCAN`, `CONFIG`, `INFO`, `SELECT`, search indexes and similar.
+Each rule was checked against a running Redis 8. Redis has one shared memory limit
+(`REDIS_MAXMEMORY`, default 128 MB). When it's full, writes fail instead of evicting another
+app's keys.
 I tested this: an app's user can't connect to or write into another app's database.
 
 **Passwords.** App passwords are generated randomly and stored encrypted (AES-256-GCM, key
@@ -181,7 +198,7 @@ derived from `SECRET_KEY`) so the dashboard can show the connection string again
 **Don't change `SECRET_KEY` after creating databases.**
 
 **Latency.** The monitor connects as each app's own user and times `SELECT 1` (Postgres) or
-`ping` (MongoDB). That covers "is the server up", "do the credentials still work" and "is it
+`ping` (MongoDB and Redis). That covers "is the server up", "do the credentials still work" and "is it
 responding slowly". The checks run on the server itself, so they don't include network
 travel time to your apps. Results are kept for `RETENTION_DAYS` (default 14).
 
@@ -195,7 +212,7 @@ dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
 | Method | Path | |
 |---|---|---|
 | `GET` | `/api/databases` | List with latest latency + 24h stats |
-| `POST` | `/api/databases` | `{"name": "blog", "engine": "postgres" \| "mongo"}`; returns connection strings |
+| `POST` | `/api/databases` | `{"name": "blog", "engine": "postgres" \| "mongo" \| "redis"}`; returns connection strings |
 | `GET` | `/api/databases/:id` | Details, connection strings, recent failures |
 | `GET` | `/api/databases/:id/latency?hours=24` | Time series for charts |
 | `POST` | `/api/databases/:id/check` | Run a check now |

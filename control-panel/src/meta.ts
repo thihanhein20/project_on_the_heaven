@@ -1,7 +1,7 @@
 import pg from "pg";
 import { config } from "./config.js";
 
-export type EngineName = "postgres" | "mongo";
+export type EngineName = "postgres" | "mongo" | "redis";
 
 export interface DatabaseRecord {
   id: string;
@@ -27,12 +27,16 @@ export async function migrate(): Promise<void> {
     CREATE TABLE IF NOT EXISTS databases (
       id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       name         text NOT NULL,
-      engine       text NOT NULL CHECK (engine IN ('postgres', 'mongo')),
+      engine       text NOT NULL,
       username     text NOT NULL,
       password_enc text NOT NULL,
       created_at   timestamptz NOT NULL DEFAULT now(),
       UNIQUE (engine, name)
     );
+
+    -- Allowed engines (re-created so existing installs pick up new engines).
+    ALTER TABLE databases DROP CONSTRAINT IF EXISTS databases_engine_check;
+    ALTER TABLE databases ADD CONSTRAINT databases_engine_check CHECK (engine IN ('postgres', 'mongo', 'redis'));
 
     CREATE TABLE IF NOT EXISTS latency_checks (
       id          bigserial PRIMARY KEY,

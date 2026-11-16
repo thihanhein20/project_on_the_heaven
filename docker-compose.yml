@@ -82,6 +82,30 @@ services:
       retries: 10
     networks: [heaven_net]
 
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set in .env}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-128mb}
+    entrypoint: ["/bin/sh", "/start.sh"]
+    volumes:
+      - redisdata:/data
+      - ./infra/redis/start.sh:/start.sh:ro
+      - certs:/certs:ro
+    ports:
+      # TLS port for apps outside the server (rediss://). Plain 6379 stays inside the Docker network.
+      - "${REDIS_BIND:-127.0.0.1}:${PUBLIC_REDIS_PORT:-6380}:6380"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user heaven_admin --pass \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [heaven_net]
+
   panel:
     build: ./control-panel
     restart: unless-stopped
@@ -89,6 +113,8 @@ services:
       postgres:
         condition: service_healthy
       mongo:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
@@ -101,9 +127,12 @@ services:
       MONGO_HOST: mongo
       MONGO_ROOT_USER: ${MONGO_ROOT_USER}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
       PUBLIC_POSTGRES_PORT: ${PUBLIC_POSTGRES_PORT:-5432}
       PUBLIC_MONGO_PORT: ${PUBLIC_MONGO_PORT:-27017}
+      PUBLIC_REDIS_PORT: ${PUBLIC_REDIS_PORT:-6380}
       CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-30}
       RETENTION_DAYS: ${RETENTION_DAYS:-14}
       STORAGE_ROOT: /data/files
@@ -133,6 +162,7 @@ services:
 volumes:
   pgdata:
   mongodata:
+  redisdata:
   files:
   certs:
   caddy_data:

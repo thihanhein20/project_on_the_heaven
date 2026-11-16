@@ -175,18 +175,100 @@ function initTables() {
   $("t-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-table]");
     if (b) selectTable(b.dataset.table);
+    const k = e.target.closest("[data-key]");
+    if (k) selectKey(k.dataset.key);
   });
   $("t-detail").addEventListener("click", (e) => {
     const link = e.target.closest("[data-goto]");
     if (link) { e.preventDefault(); selectTable(link.dataset.goto); }
     const q = e.target.closest("[data-query-table]");
     if (q) openInConsole(previewQuery(findTable(q.dataset.queryTable), 100), true);
+    const qk = e.target.closest("[data-query-key]");
+    if (qk) openInConsole(readCommand(findKey(qk.dataset.queryKey)), true);
   });
+}
+
+// ---------- Redis: keys instead of tables ----------
+const selectedKey = new Map(); // db id -> key
+const findKey = (key) => schemas.get(db.id)?.keys?.find((k) => k.key === key);
+const redisQuote = (s) => (/^[\w:.\-/@|]+$/.test(s) ? s : `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
+const fmtTtl = (s) => (s == null ? "no expiry" : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`);
+
+/** The command that shows a key's value, by type. */
+function readCommand(k) {
+  const q = redisQuote(k.key);
+  switch (k.type) {
+    case "string": return `GET ${q}`;
+    case "hash": return `HGETALL ${q}`;
+    case "list": return `LRANGE ${q} 0 99`;
+    case "set": return `SMEMBERS ${q}`;
+    case "zset": return `ZRANGE ${q} 0 99 WITHSCORES`;
+    case "stream": return `XRANGE ${q} - + COUNT 50`;
+    case "ReJSON-RL": return `JSON.GET ${q}`;
+    case "TSDB-TYPE": return `TS.RANGE ${q} - + COUNT 100`;
+    default: return `TYPE ${q}`;
+  }
+}
+
+async function renderKeysPane(force) {
+  $("t-list").innerHTML = `<p class="muted small pad">Loading…</p>`;
+  try {
+    const schema = await loadSchema(force);
+    renderKeyList();
+    const name = selectedKey.get(db.id);
+    selectKey(schema.keys.some((k) => k.key === name) ? name : schema.keys[0]?.key);
+  } catch (err) {
+    $("t-list").innerHTML = "";
+    $("t-detail").innerHTML = errorHtml(err);
+  }
+}
+
+function renderKeyList() {
+  const schema = schemas.get(db.id);
+  if (!schema) return;
+  const f = $("t-filter").value.trim().toLowerCase();
+  const prefix = schema.keyPrefix;
+  const list = schema.keys.filter((k) => k.key.toLowerCase().includes(f));
+  $("t-list").innerHTML = list.length
+    ? list.map((k) => `<button class="t-item${k.key === selectedKey.get(db.id) ? " active" : ""}" data-key="${esc(k.key)}">
+        <span class="t-name"><span class="muted">${esc(prefix)}</span>${esc(k.key.slice(prefix.length))}</span>
+        <span class="t-count">${esc(k.type)}</span></button>`).join("") +
+      (schema.keysTruncated ? `<p class="muted small pad">Showing the first 500 keys.</p>` : "")
+    : `<p class="muted small pad">${schema.keys.length ? "No match." : "No keys yet."}</p>`;
+  if (!schema.keys.length) {
+    $("t-detail").innerHTML = `<div class="empty-state"><h2>No keys yet</h2>
+      <p class="muted">Every key in this database must start with <code>${esc(prefix)}</code>. Try this in the <a href="#databases/${db.id}/query">Query</a> tab:</p>
+      <pre class="doc">${esc(`SET ${prefix}greeting "hello"\nHSET ${prefix}user:1 name Aye email aye@example.com\nEXPIRE ${prefix}greeting 3600`)}</pre></div>`;
+  }
+}
+
+async function selectKey(key) {
+  if (!key) return;
+  selectedKey.set(db.id, key);
+  renderKeyList();
+  const k = findKey(key);
+  if (!k) return;
+  $("t-detail").innerHTML = `
+    <div class="t-head">
+      <div><h2>${esc(k.key)}</h2>
+        <span class="muted small"><span class="badge tiny">${esc(k.type)}</span> · ${fmtTtl(k.ttl)}${k.bytes != null ? ` · ${fmtBytes(k.bytes)} in memory` : ""}</span></div>
+      <button class="primary small-btn" data-query-key="${esc(k.key)}">Open in Query</button>
+    </div>
+    <h3>Value</h3>
+    <div id="t-preview"><p class="muted small">Loading…</p></div>`;
+  try {
+    const data = await runQueryRaw(readCommand(k));
+    if (selectedKey.get(db.id) !== key) return;
+    $("t-preview").innerHTML = resultsHtml(data);
+  } catch (err) {
+    $("t-preview").innerHTML = errorHtml(err);
+  }
 }
 
 const findTable = (name) => schemas.get(db.id)?.tables.find((t) => t.name === name);
 
 async function renderTablesPane(force = false) {
+  if (db.engine === "redis") return renderKeysPane(force);
   $("t-list").innerHTML = `<p class="muted small pad">Loading…</p>`;
   try {
     const schema = await loadSchema(force);
@@ -200,6 +282,7 @@ async function renderTablesPane(force = false) {
 }
 
 function renderTableList() {
+  if (db.engine === "redis") return renderKeyList();
   const schema = schemas.get(db.id);
   if (!schema) return;
   const f = $("t-filter").value.trim().toLowerCase();
@@ -649,6 +732,7 @@ function renderHistory() {
 }
 
 async function showConsole() {
+  if (db.engine === "redis") return showRedisConsole();
   const mongo = db.engine === "mongo";
   const input = $("q-input");
   input.placeholder = mongo
@@ -670,6 +754,24 @@ async function showConsole() {
   try { tables = (await loadSchema()).tables.slice(0, 8); } catch { /* chips are optional */ }
   $("q-examples").innerHTML = general.concat(tables.map((t) => [t.name, previewQuery(t, 100)]))
     .map(([label, q]) => `<button class="chip" data-example="${esc(q)}">${esc(label)}</button>`).join("");
+}
+
+async function showRedisConsole() {
+  const input = $("q-input");
+  const prefix = `${db.name}:`;
+  input.placeholder = `SET ${prefix}greeting "hello"\nGET ${prefix}greeting`;
+  if (!input.value) input.value = store.get(draftKey(), "");
+  $("q-hint").innerHTML = `Runs as <code>${esc(db.username)}</code> · one command per line · every key must start with <code>${esc(prefix)}</code>`;
+  renderHistory();
+  input.focus();
+  const examples = [
+    ["Set + get", `SET ${prefix}greeting "hello"\nGET ${prefix}greeting`],
+    ["Hash", `HSET ${prefix}user:1 name Aye email aye@example.com\nHGETALL ${prefix}user:1`],
+    ["Counter", `INCR ${prefix}page:views`],
+    ["Queue", `LPUSH ${prefix}jobs "send-email"\nLRANGE ${prefix}jobs 0 -1`],
+    ["Expiring key", `SET ${prefix}session:abc token123 EX 3600\nTTL ${prefix}session:abc`],
+  ];
+  $("q-examples").innerHTML = examples.map(([label, q]) => `<button class="chip" data-example="${esc(q)}">${esc(label)}</button>`).join("");
 }
 
 function openInConsole(text, run) {
@@ -700,8 +802,9 @@ async function runConsole() {
       schemas.delete(db.id);
     }
   } catch (err) {
-    $("q-results").innerHTML = errorHtml(err, text);
-    $("q-status").textContent = "Failed";
+    // Lines before the failing one may already have run: show what they returned, then the error.
+    $("q-results").innerHTML = (err.results?.length ? resultsHtml({ results: err.results }) : "") + errorHtml(err, text);
+    $("q-status").textContent = err.results?.length ? `Stopped at line ${err.results.length + 1}` : "Failed";
   } finally {
     $("q-run").disabled = false;
   }

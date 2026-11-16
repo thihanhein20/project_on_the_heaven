@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { MongoClient } from "mongodb";
 import pg from "pg";
+import { createClient } from "redis";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:8080";
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -215,6 +216,89 @@ describe("MongoDB database lifecycle", () => {
     const users = r.body.tables.find((t: any) => t.name === "users");
     assert.ok(users.columns.some((c: any) => c.name === "age" && c.type === "int"));
     assert.ok(r.body.relations.some((rel: any) => rel.from.table === "posts" && rel.to.table === "users" && rel.guessed));
+  });
+});
+
+describe("Redis database lifecycle", () => {
+  const name = `ci_redis_${RUN}`;
+  const prefix = `${name}:`;
+  let id = "";
+  let externalUrl = "";
+
+  before(async () => {
+    const r = await admin("POST", "/api/databases", { name, engine: "redis" });
+    assert.equal(r.status, 201, r.text);
+    id = r.body.id;
+    externalUrl = r.body.connection.external;
+    assert.equal(r.body.connection.keyPrefix, prefix);
+    assert.match(externalUrl, /^rediss:\/\//);
+  });
+  after(async () => {
+    if (id) await admin("DELETE", `/api/databases/${id}`, { confirm: name });
+  });
+
+  const connect = async () => {
+    const c = createClient({ url: externalUrl, socket: { tls: true, rejectUnauthorized: false, reconnectStrategy: false } });
+    c.on("error", () => {});
+    await c.connect();
+    return c;
+  };
+
+  test("an app can connect over TLS and use keys under its prefix", async () => {
+    const c = await connect();
+    try {
+      assert.equal(await c.set(`${prefix}greeting`, "hello"), "OK");
+      assert.equal(await c.get(`${prefix}greeting`), "hello");
+      await c.hSet(`${prefix}user:1`, { name: "Aye" });
+      await c.expire(`${prefix}greeting`, 600);
+    } finally {
+      c.destroy();
+    }
+  });
+
+  test("isolation: no keys outside the prefix, no server-wide commands", async () => {
+    const c = await connect();
+    try {
+      await assert.rejects(c.set("no_prefix", "x"), /NOPERM/);
+      await assert.rejects(c.get("other_app:secret"), /NOPERM/);
+      await assert.rejects(c.sendCommand(["FLUSHALL"]), /NOPERM/);
+      await assert.rejects(c.sendCommand(["KEYS", "*"]), /NOPERM/);
+      await assert.rejects(c.sendCommand(["SCAN", "0"]), /NOPERM/);
+      await assert.rejects(c.sendCommand(["CONFIG", "GET", "maxmemory"]), /NOPERM/);
+    } finally {
+      c.destroy();
+    }
+  });
+
+  test("query console: one command per line, prefix hint on mistakes", async () => {
+    const r = await query(id, `INCR ${prefix}hits\nINCR ${prefix}hits\nGET ${prefix}hits`);
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.body.results.map((x: any) => x.value), [1, 2, "2"]);
+    const bad = await query(id, "SET greeting hi");
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, new RegExp(`must start with "${prefix}"`));
+  });
+
+  test("keys browser lists the database's keys with type and expiry", async () => {
+    const r = await admin("GET", `/api/databases/${id}/schema`);
+    assert.equal(r.body.engine, "redis");
+    const byKey = Object.fromEntries(r.body.keys.map((k: any) => [k.key, k]));
+    assert.equal(byKey[`${prefix}greeting`].type, "string");
+    assert.ok(byKey[`${prefix}greeting`].ttl > 0);
+    assert.equal(byKey[`${prefix}user:1`].type, "hash");
+    assert.ok(r.body.keys.every((k: any) => k.key.startsWith(prefix)));
+  });
+
+  test("latency monitor works for Redis", async () => {
+    const r = await admin("POST", `/api/databases/${id}/check`);
+    assert.equal(r.body.ok, true, r.text);
+  });
+
+  test("deleting removes the keys and the user", async () => {
+    const del = await admin("DELETE", `/api/databases/${id}`, { confirm: name });
+    assert.equal(del.status, 200, del.text);
+    id = "";
+    await assert.rejects(connect(), /WRONGPASS|invalid username-password/i);
   });
 });
 

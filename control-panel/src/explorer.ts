@@ -9,6 +9,8 @@ import { config } from "./config.js";
 import { decrypt } from "./crypto.js";
 import type { DatabaseRecord } from "./meta.js";
 import { parseMongo, ParseError } from "./mongo-shell.js";
+import { keyPrefix, redisAdmin, userClient as redisUser } from "./engines/redis.js";
+import { parseRedisScript } from "./redis-shell.js";
 
 const MAX_ROWS = 1000; // rows sent back to the browser per result
 const TIMEOUT_MS = 30_000; // per statement / operation
@@ -43,10 +45,21 @@ export interface Relation {
   guessed?: boolean;
 }
 
+export interface RedisKey {
+  key: string;
+  type: string;
+  ttl: number | null; // seconds; null = no expiry
+  bytes: number | null;
+}
+
 export interface Schema {
-  engine: "postgres" | "mongo";
+  engine: "postgres" | "mongo" | "redis";
   tables: Table[];
   relations: Relation[];
+  /** Redis only */
+  keyPrefix?: string;
+  keys?: RedisKey[];
+  keysTruncated?: boolean;
 }
 
 export interface QueryResult {
@@ -379,14 +392,87 @@ async function mongoQuery(db: DatabaseRecord, input: string): Promise<QueryResul
   });
 }
 
+// ======================= Redis =======================
+
+const MAX_KEYS = 500;
+
+async function redisSchema(db: DatabaseRecord): Promise<Schema> {
+  // The app user may not SCAN (it would see other apps' key names), so list with the admin
+  // connection, restricted to this database's prefix.
+  const a = await redisAdmin();
+  const prefix = keyPrefix(db.name);
+  const names: string[] = [];
+  let cursor = "0";
+  do {
+    const [next, batch] = (await a.sendCommand(["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", "1000"])) as [string, string[]];
+    names.push(...batch);
+    cursor = next;
+  } while (cursor !== "0" && names.length < MAX_KEYS);
+  const unique = [...new Set(names)].sort().slice(0, MAX_KEYS);
+  const keys = await Promise.all(unique.map(async (key): Promise<RedisKey> => {
+    const [type, pttl, bytes] = await Promise.all([
+      a.sendCommand(["TYPE", key]) as Promise<string>,
+      a.sendCommand(["PTTL", key]) as Promise<number>,
+      (a.sendCommand(["MEMORY", "USAGE", key]) as Promise<number | null>).catch(() => null),
+    ]);
+    return { key, type, ttl: pttl >= 0 ? Math.ceil(pttl / 1000) : null, bytes };
+  }));
+  return { engine: "redis", tables: [], relations: [], keyPrefix: prefix, keys, keysTruncated: cursor !== "0" || names.length > MAX_KEYS };
+}
+
+/** Make a Redis reply JSON-friendly and keep huge replies small. */
+function redisValue(v: unknown): { value: unknown; truncated: boolean } {
+  let truncated = false;
+  const walk = (x: unknown): unknown => {
+    if (Buffer.isBuffer(x)) return x.toString("utf8");
+    if (Array.isArray(x)) {
+      if (x.length > MAX_ROWS) truncated = true;
+      return x.slice(0, MAX_ROWS).map(walk);
+    }
+    if (x instanceof Map) return Object.fromEntries([...x.entries()].map(([k, val]) => [String(k), walk(val)]));
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, val]) => [k, walk(val)]));
+    return x;
+  };
+  return { value: walk(v), truncated };
+}
+
+async function redisQuery(db: DatabaseRecord, text: string): Promise<QueryResult[]> {
+  const commands = parseRedisScript(text);
+  const client = await redisUser(db, decrypt(db.passwordEnc));
+  try {
+    const results: QueryResult[] = [];
+    for (const { line, args } of commands) {
+      let reply: unknown;
+      try {
+        reply = await Promise.race([
+          client.sendCommand(args),
+          new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${TIMEOUT_MS / 1000} s`)), TIMEOUT_MS)),
+        ]);
+      } catch (err) {
+        const msg = (err as Error).message;
+        const hint = /NOPERM.*key/i.test(msg) ? ` (keys in this database must start with "${keyPrefix(db.name)}")` : "";
+        // Earlier lines already ran (and may have changed data): return their results with the error.
+        throw Object.assign(new Error(`Line ${line}, ${args[0].toUpperCase()}: ${msg}${hint}`), { statusCode: 400, partialResults: results });
+      }
+      const { value, truncated } = redisValue(reply);
+      results.push({ command: args.slice(0, 2).join(" "), rowCount: Array.isArray(value) ? value.length : null, value, truncated });
+    }
+    return results;
+  } finally {
+    await Promise.resolve(client.destroy()).catch(() => {});
+  }
+}
+
 // ======================= public API =======================
 
 export function getSchema(db: DatabaseRecord): Promise<Schema> {
+  if (db.engine === "redis") return redisSchema(db);
   return db.engine === "postgres" ? pgSchema(db) : mongoSchema(db);
 }
 
 export async function runQuery(db: DatabaseRecord, text: string): Promise<{ results: QueryResult[]; durationMs: number }> {
   const start = performance.now();
-  const results = db.engine === "postgres" ? await pgQuery(db, text) : await mongoQuery(db, text);
+  const results =
+    db.engine === "postgres" ? await pgQuery(db, text) : db.engine === "mongo" ? await mongoQuery(db, text) : await redisQuery(db, text);
   return { results, durationMs: Math.round((performance.now() - start) * 10) / 10 };
 }

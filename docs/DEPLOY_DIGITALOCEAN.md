@@ -33,7 +33,7 @@ Settings to check in `.env`:
 |---|---|
 | `PUBLIC_HOST` | Droplet IP, or a DNS name like `db.example.com` pointing to it |
 | `DASHBOARD_DOMAIN` | e.g. `heaven.example.com` (A record → droplet IP). Gets HTTPS automatically. |
-| `POSTGRES_BIND` / `MONGO_BIND` | `127.0.0.1` if all your apps run on this droplet. `0.0.0.0` if apps elsewhere must connect. |
+| `POSTGRES_BIND` / `MONGO_BIND` / `REDIS_BIND` | `127.0.0.1` if all your apps run on this droplet. `0.0.0.0` if apps elsewhere must connect. |
 
 ## 4. Firewall (important)
 
@@ -46,6 +46,7 @@ Settings to check in `.env`:
 | HTTP / HTTPS | 80, 443 | All (for the dashboard + Let's Encrypt) |
 | PostgreSQL | 5432 | **Only your app servers' IPs**, and only if `POSTGRES_BIND=0.0.0.0` |
 | MongoDB | 27017 | **Only your app servers' IPs**, and only if `MONGO_BIND=0.0.0.0` |
+| Redis (TLS) | 6380 | **Only your app servers' IPs**, and only if `REDIS_BIND=0.0.0.0` |
 
 If your apps run on serverless platforms without fixed IPs (Vercel, Netlify), you'd have to
 open 5432/27017 to everyone. That works, since passwords are long and random and connections
@@ -76,7 +77,8 @@ Backups (databases **and** stored files) land in `/root/heaven/backups/` and the
 droplet don't protect you if the droplet dies, so also copy them off the server (DigitalOcean
 Spaces, or `rsync` to another machine) or keep droplet Backups on.
 
-Restore: `./scripts/restore.sh backups/<timestamp>`
+Restore: `./scripts/restore.sh backups/<timestamp>`. Restoring is meant for a new or empty server,
+e.g. after the old droplet is lost. Restoring on top of databases that are in use mixes old and new data.
 
 ## Updating
 

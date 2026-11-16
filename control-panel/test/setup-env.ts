@@ -11,6 +11,7 @@ const defaults: Record<string, string> = {
   POSTGRES_PASSWORD: "unit",
   MONGO_ROOT_USER: "unit",
   MONGO_ROOT_PASSWORD: "unit",
+  REDIS_PASSWORD: "unit",
   MAX_UPLOAD_MB: "1",
 };
 for (const [k, v] of Object.entries(defaults)) process.env[k] ??= v;
