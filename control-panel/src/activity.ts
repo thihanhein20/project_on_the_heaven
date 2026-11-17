@@ -15,6 +15,8 @@ export interface ActivityInput {
   target?: string | null;
   ip?: string | null;
   details?: Record<string, unknown> | null;
+  /** The account (or "server key") that did it. */
+  actor?: { id: string | null; label: string } | null;
 }
 
 export interface ActivityItem {
@@ -26,6 +28,7 @@ export interface ActivityItem {
   target: string | null;
   ip: string | null;
   details: Record<string, unknown> | null;
+  actor: string | null;
 }
 
 let log: FastifyBaseLogger | null = null;
@@ -46,17 +49,20 @@ export async function migrateActivity(): Promise<void> {
       details jsonb
     );
     CREATE INDEX IF NOT EXISTS activity_at ON activity (at DESC);
+    ALTER TABLE activity ADD COLUMN IF NOT EXISTS actor_id uuid;
+    ALTER TABLE activity ADD COLUMN IF NOT EXISTS actor text;
   `);
 }
 
 /** Records an event. Never throws: a full disk or a database hiccup must not break the action itself. */
 export async function record(e: ActivityInput): Promise<void> {
   const level = e.level ?? "info";
-  log?.[level]({ kind: e.kind, target: e.target ?? undefined, ip: e.ip ?? undefined, ...(e.details ?? {}) }, e.message);
+  log?.[level]({ kind: e.kind, target: e.target ?? undefined, ip: e.ip ?? undefined, actor: e.actor?.label, ...(e.details ?? {}) }, e.message);
   try {
     await meta.query(
-      "INSERT INTO activity (level, kind, message, target, ip, details) VALUES ($1, $2, $3, $4, $5, $6)",
-      [level, e.kind, e.message.slice(0, 1000), e.target ?? null, e.ip ?? null, e.details ? JSON.stringify(e.details) : null],
+      "INSERT INTO activity (level, kind, message, target, ip, details, actor_id, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [level, e.kind, e.message.slice(0, 1000), e.target ?? null, e.ip ?? null, e.details ? JSON.stringify(e.details) : null,
+        e.actor?.id ?? null, e.actor?.label ?? null],
     );
   } catch (err) {
     log?.error({ err, kind: e.kind }, "could not save activity");
@@ -70,6 +76,8 @@ export interface ActivityQuery {
   /** "problems" = warnings and errors only. */
   filter?: "all" | "problems";
   kindPrefix?: string;
+  /** Limited roles only see events about their own databases/buckets, and their own actions. */
+  scope?: { userId: string | null; targets: string[] };
 }
 
 export async function listActivity(q: ActivityQuery): Promise<{ items: ActivityItem[]; more: boolean }> {
@@ -77,9 +85,10 @@ export async function listActivity(q: ActivityQuery): Promise<{ items: ActivityI
   const args: unknown[] = [];
   if (q.before) where.push(`id < $${args.push(q.before)}`);
   if (q.filter === "problems") where.push(`level IN ('warn', 'error')`);
+  if (q.scope) where.push(`(target = ANY($${args.push(q.scope.targets)}) OR actor_id = $${args.push(q.scope.userId)})`);
   if (q.kindPrefix) where.push(`kind LIKE $${args.push(q.kindPrefix.replace(/[\\%_]/g, "\\$&") + "%")}`);
   const { rows } = await meta.query(
-    `SELECT id, at, level, kind, message, target, ip, details FROM activity
+    `SELECT id, at, level, kind, message, target, ip, details, actor FROM activity
      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      ORDER BY id DESC LIMIT $${args.push(q.limit + 1)}`,
     args,

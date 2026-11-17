@@ -1,4 +1,6 @@
-import { $, api, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onUnauthorized, setTheme, toast } from "./common.js";
+import { enter, initAccount, showGate, showLogin } from "./account.js";
+import { $, api, can, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onGate, onUnauthorized, setTheme, toast } from "./common.js";
+import { initTeam, showTeam } from "./team.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
 import { ago, autoRefreshActivity, initServer, refreshBanner, showActivity, showServer } from "./server.js";
@@ -32,38 +34,41 @@ function sizeText(size, engine) {
 }
 
 // ---------- views ----------
-function showLogin() {
-  clearInterval(refreshTimer);
-  $("app-view").hidden = true;
-  $("login-view").hidden = false;
-  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-  $("password").focus();
-}
-
 function showApp() {
-  $("login-view").hidden = true;
-  $("app-view").hidden = false;
   route();
   clearInterval(refreshTimer);
   refreshTimer = setInterval(refresh, REFRESH_MS);
 }
 
+function stopRefresh() {
+  clearInterval(refreshTimer);
+}
+
 // Everything lives in the URL hash:
 //   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>,
-//   #server, #activity
-const TABS = ["databases", "storage", "server", "activity"];
+//   #server, #activity, #team
+const TABS = ["databases", "storage", "server", "activity", "team"];
+const TAB_PERM = { databases: "databases.view", storage: "buckets.view", server: "server.view", activity: "activity.view", team: "users.manage" };
 
 function route() {
   let [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
   if (!TABS.includes(tab)) tab = "databases";
+  // Pages the role can't see fall back to the first one it can.
+  if (!can(TAB_PERM[tab])) {
+    tab = TABS.find((t) => can(TAB_PERM[t])) ?? "none";
+    rest = [];
+  }
   for (const t of TABS) $(`tab-${t}`).hidden = t !== tab;
+  $("tab-none").hidden = tab !== "none";
   document.querySelectorAll(".tabs a").forEach((a) =>
     a.setAttribute("aria-current", a.getAttribute("href") === `#${tab}` ? "page" : "false"),
   );
-  refreshBanner();
+  if (can("server.view")) refreshBanner(); else $("sys-banner").hidden = true;
   if (tab === "storage") return showStorage(rest.map(decodeURIComponent));
   if (tab === "server") return showServer();
   if (tab === "activity") return showActivity();
+  if (tab === "team") return showTeam();
+  if (tab === "none") return;
   if (rest[0]) return showDbPage(rest[0], rest[1] || "overview");
   showHome();
 }
@@ -105,7 +110,10 @@ async function showDbPage(id, sub) {
 window.addEventListener("hashchange", () => {
   if (!$("app-view").hidden) route();
 });
-onUnauthorized(() => showLogin());
+onUnauthorized(() => { stopRefresh(); showLogin(); });
+onGate((gate) => { stopRefresh(); showGate(gate); });
+initAccount({ entered: showApp });
+initTeam();
 initDialogs();
 setTheme(currentTheme());
 document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
@@ -263,7 +271,8 @@ async function renderHomeStats(dbs, seq) {
 let refreshSeq = 0; // only the newest refresh may draw: a slow, older one must not overwrite it
 
 async function refresh() {
-  refreshBanner();
+  if (can("server.view")) refreshBanner();
+  if (!$("tab-team").hidden) return showTeam(true);
   if (!$("tab-server").hidden) return showServer();
   if (!$("tab-activity").hidden) return autoRefreshActivity();
   if ($("tab-databases").hidden) return;
@@ -362,6 +371,8 @@ function renderConn() {
   $("d-conn-note").hidden = !prefix;
   if (prefix) $("d-conn-note").innerHTML = `Every key must start with <code>${esc(prefix)}</code>, e.g. <code>${esc(prefix)}session:42</code>. Many clients can add it for you (ioredis: <code>keyPrefix</code>).`;
   $("d-reveal").innerHTML = `<svg class="ic"><use href="#i-key"/></svg>${revealed ? "Hide passwords" : "Show passwords"}`;
+  // Roles without "see passwords" get connection strings with the password left out.
+  $("d-reveal").hidden = !!current.connection.passwordHidden;
 }
 
 async function loadChart() {
@@ -463,22 +474,5 @@ $("create-form").addEventListener("submit", async (e) => {
   }
 });
 
-// ---------- auth ----------
-$("login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("login-error").textContent = "";
-  try {
-    await api("/api/login", { method: "POST", body: { password: $("password").value } });
-    $("password").value = "";
-    showApp();
-  } catch (err) {
-    $("login-error").textContent = err.message;
-  }
-});
-
-$("logout").addEventListener("click", async () => {
-  await api("/api/logout", { method: "POST" }).catch(() => {});
-  showLogin();
-});
-
-api("/api/session").then((s) => (s.loggedIn ? showApp() : showLogin())).catch(showLogin);
+// ---------- start ----------
+enter().catch(showLogin);

@@ -21,6 +21,8 @@ if (adminPassword.length < 12) throw new Error("ADMIN_PASSWORD must be at least 
 export const config = {
   port: int("PORT", 8080),
   adminPassword,
+  /** Email of the first super admin account, created on first start (password: ADMIN_PASSWORD). */
+  adminEmail: (process.env.ADMIN_EMAIL || "admin@heaven.local").trim().toLowerCase(),
   secretKey,
   cookieSecure: process.env.COOKIE_SECURE !== "false",
 

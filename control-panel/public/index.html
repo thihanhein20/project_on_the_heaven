@@ -37,12 +37,14 @@
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01M11 7.5h5.5M11 16.5h5.5"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.7.7 2.8 2.4 3 5.2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.2-7.5 9.5-4.4-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.3-4.4"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l9 15.5H3zM12 10.5v4M12 17.5h.01"/></symbol>
   </svg>
 
   <!-- Login -->
   <main id="login-view" class="login" hidden>
-    <form id="login-form" class="login-card">
+    <div class="login-card">
       <div class="login-brand">
         <img class="logo-mark" src="/logo.svg" alt="" />
         <div>
@@ -50,11 +52,54 @@
           <p class="muted">Your own databases and file storage</p>
         </div>
       </div>
-      <label for="password" class="field-label">Admin password</label>
-      <input id="password" type="password" autocomplete="current-password" required autofocus />
-      <button type="submit" class="primary block">Log in</button>
+      <!-- Step 1: email + password -->
+      <form id="login-form">
+        <label for="email" class="field-label">Email</label>
+        <input id="email" type="email" autocomplete="username" required autofocus />
+        <label for="password" class="field-label">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <button type="submit" class="primary block">Log in</button>
+      </form>
+      <!-- Step 2: code from the authenticator app (accounts with 2FA) -->
+      <form id="otp-form" hidden>
+        <p class="step-title"><svg class="ic"><use href="#i-shield"/></svg><b>Two-factor login</b></p>
+        <p class="muted small">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+        <label for="otp-code" class="field-label">Code</label>
+        <input id="otp-code" class="otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required />
+        <button type="submit" class="primary block">Verify</button>
+        <button type="button" id="otp-back" class="ghost block">Back</button>
+      </form>
       <p id="login-error" class="error" role="alert"></p>
-    </form>
+    </div>
+  </main>
+
+  <!-- Before using the dashboard: choose your own password / set up 2FA -->
+  <main id="gate-view" class="login" hidden>
+    <div class="login-card wide">
+      <div class="login-brand">
+        <img class="logo-mark" src="/logo.svg" alt="" />
+        <div>
+          <h1 id="gate-title">One more step</h1>
+          <p class="muted" id="gate-who"></p>
+        </div>
+      </div>
+      <form id="gate-password" hidden>
+        <p class="muted small">You logged in with a temporary password. Choose your own to continue. At least 10 characters.</p>
+        <label for="gp-current" class="field-label">Temporary password</label>
+        <input id="gp-current" type="password" autocomplete="current-password" required />
+        <label for="gp-next" class="field-label">New password</label>
+        <input id="gp-next" type="password" autocomplete="new-password" minlength="10" required />
+        <label for="gp-confirm" class="field-label">New password again</label>
+        <input id="gp-confirm" type="password" autocomplete="new-password" minlength="10" required />
+        <button type="submit" class="primary block">Save password</button>
+      </form>
+      <div id="gate-2fa" hidden>
+        <p class="muted small">This server requires two-factor login. Set it up with Google Authenticator or any authenticator app.</p>
+        <div id="gate-totp"></div>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+      <button type="button" id="gate-logout" class="ghost block">Log out</button>
+    </div>
   </main>
 
   <!-- App -->
@@ -65,10 +110,11 @@
         <span>Heaven</span>
       </div>
       <nav class="tabs" aria-label="Sections">
-        <a href="#databases"><svg class="ic"><use href="#i-db"/></svg><span>Databases</span></a>
-        <a href="#storage"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></a>
-        <a href="#server"><svg class="ic"><use href="#i-server"/></svg><span>Server</span></a>
-        <a href="#activity"><svg class="ic"><use href="#i-history"/></svg><span>Activity</span></a>
+        <a href="#databases" data-perm="databases.view"><svg class="ic"><use href="#i-db"/></svg><span>Databases</span></a>
+        <a href="#storage" data-perm="buckets.view"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></a>
+        <a href="#server" data-perm="server.view"><svg class="ic"><use href="#i-server"/></svg><span>Server</span></a>
+        <a href="#activity" data-perm="activity.view"><svg class="ic"><use href="#i-history"/></svg><span>Activity</span></a>
+        <a href="#team" data-perm="users.manage"><svg class="ic"><use href="#i-users"/></svg><span>Team</span></a>
       </nav>
       <div class="sidebar-foot">
         <div class="theme-switch" role="radiogroup" aria-label="Theme">
@@ -76,6 +122,10 @@
           <button data-theme-choice="system" title="Match system" aria-label="Match system theme"><svg class="ic"><use href="#i-monitor"/></svg></button>
           <button data-theme-choice="dark" title="Dark" aria-label="Dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
         </div>
+        <button id="me-button" class="me-chip" title="Your account" aria-label="Your account">
+          <span class="avatar" id="me-avatar"></span>
+          <span class="me-text"><b id="me-name"></b><small id="me-role"></small></span>
+        </button>
         <button id="logout" class="ghost nav-button"><svg class="ic"><use href="#i-logout"/></svg><span>Log out</span></button>
       </div>
     </aside>
@@ -90,7 +140,7 @@
               <h1>Databases</h1>
               <p class="subtitle">PostgreSQL, MongoDB and Redis databases running on your server. Each one has its own user and password.</p>
             </div>
-            <button class="primary" data-open="create-db-dialog"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
+            <button class="primary" data-open="create-db-dialog" data-perm="databases.create"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
           </header>
 
           <div id="home-stats" class="stat-row"></div>
@@ -104,7 +154,7 @@
             <span class="empty-icon"><svg class="ic"><use href="#i-db"/></svg></span>
             <h3>No databases yet</h3>
             <p class="muted">Create one and you'll get a connection string to paste into your app.</p>
-            <button class="primary" data-open="create-db-dialog"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
+            <button class="primary" data-open="create-db-dialog" data-perm="databases.create"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
           </div>
         </div>
 
@@ -120,9 +170,9 @@
           </div>
           <nav class="subtabs" id="d-tabs" aria-label="Database sections">
             <a data-sub="overview"><svg class="ic"><use href="#i-activity"/></svg>Overview</a>
-            <a data-sub="tables"><svg class="ic"><use href="#i-table"/></svg><span id="tab-label-tables">Tables</span></a>
-            <a data-sub="diagram"><svg class="ic"><use href="#i-diagram"/></svg>Diagram</a>
-            <a data-sub="query"><svg class="ic"><use href="#i-terminal"/></svg>Query</a>
+            <a data-sub="tables" data-perm="databases.query"><svg class="ic"><use href="#i-table"/></svg><span id="tab-label-tables">Tables</span></a>
+            <a data-sub="diagram" data-perm="databases.query"><svg class="ic"><use href="#i-diagram"/></svg>Diagram</a>
+            <a data-sub="query" data-perm="databases.query"><svg class="ic"><use href="#i-terminal"/></svg>Query</a>
           </nav>
 
           <section id="pane-overview" class="pane overview">
@@ -154,7 +204,7 @@
                 </div>
                 <div class="panel-actions">
                   <button id="d-reveal" class="small-btn ghost"><svg class="ic"><use href="#i-key"/></svg>Show passwords</button>
-                  <button id="d-rotate" class="small-btn ghost" data-open="rotate-dialog"><svg class="ic"><use href="#i-refresh"/></svg>Rotate password</button>
+                  <button id="d-rotate" class="small-btn ghost" data-open="rotate-dialog" data-perm="databases.rotate"><svg class="ic"><use href="#i-refresh"/></svg>Rotate password</button>
                 </div>
               </div>
               <div class="conn">
@@ -168,7 +218,7 @@
 
             <section class="panel card-section" id="d-failures"></section>
 
-            <section class="panel danger-zone">
+            <section class="panel danger-zone" data-perm="databases.delete">
               <div class="panel-head">
                 <div>
                   <h2>Delete database</h2>
@@ -239,14 +289,14 @@
               <h1>Storage</h1>
               <p class="subtitle">File buckets for your projects. Each bucket has its own API key for uploads and downloads.</p>
             </div>
-            <button class="primary" data-open="create-bucket-dialog"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
+            <button class="primary" data-open="create-bucket-dialog" data-perm="buckets.create"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
           </header>
           <div id="bucket-list" class="grid"></div>
           <div id="bucket-empty" class="empty-card" hidden>
             <span class="empty-icon"><svg class="ic"><use href="#i-folder"/></svg></span>
             <h3>No buckets yet</h3>
             <p class="muted">A bucket is a separate file space for one project, like a Drive folder with its own key.</p>
-            <button class="primary" data-open="create-bucket-dialog"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
+            <button class="primary" data-open="create-bucket-dialog" data-perm="buckets.create"><svg class="ic"><use href="#i-plus"/></svg>New bucket</button>
           </div>
         </div>
 
@@ -254,10 +304,10 @@
           <div class="browser-head">
             <div class="crumbs" id="crumbs"></div>
             <div class="toolbar">
-              <button id="new-folder"><svg class="ic"><use href="#i-folder-plus"/></svg>New folder</button>
-              <label class="button primary" for="file-input"><svg class="ic"><use href="#i-upload"/></svg>Upload</label>
+              <button id="new-folder" data-perm="buckets.write"><svg class="ic"><use href="#i-folder-plus"/></svg>New folder</button>
+              <label class="button primary" for="file-input" data-perm="buckets.write"><svg class="ic"><use href="#i-upload"/></svg>Upload</label>
               <input id="file-input" type="file" multiple hidden />
-              <button id="open-settings" class="ghost"><svg class="ic"><use href="#i-key"/></svg>Settings &amp; API key</button>
+              <button id="open-settings" class="ghost" data-perm="buckets.manage"><svg class="ic"><use href="#i-key"/></svg>Settings &amp; API key</button>
             </div>
           </div>
           <div id="uploads" class="uploads"></div>
@@ -314,6 +364,39 @@
         <div class="load-more"><button id="ac-more" class="ghost" hidden>Load older</button></div>
         <p id="ac-error" class="error" role="alert"></p>
       </main>
+
+      <!-- Nothing this role may see -->
+      <main class="container" id="tab-none" hidden>
+        <div class="empty-card">
+          <span class="empty-icon"><svg class="ic"><use href="#i-shield"/></svg></span>
+          <h3>Nothing to show yet</h3>
+          <p class="muted">Your role doesn't include any pages. Ask an admin to give it access to databases or buckets.</p>
+        </div>
+      </main>
+
+      <!-- ================= Team ================= -->
+      <main class="container" id="tab-team" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Team</h1>
+            <p class="subtitle">Accounts that can log in to this dashboard, and what each role may do.</p>
+          </div>
+          <div class="panel-actions">
+            <button id="tm-new-role" class="ghost"><svg class="ic"><use href="#i-plus"/></svg>New role</button>
+            <button id="tm-new-user" class="primary"><svg class="ic"><use href="#i-plus"/></svg>New account</button>
+          </div>
+        </header>
+        <div class="section-head"><h2>Accounts</h2><span id="tm-users-note" class="muted small"></span></div>
+        <section class="panel flush"><div id="tm-users"></div></section>
+        <div class="section-head"><h2>Roles</h2><span class="muted small">Built-in roles can't be changed. Click a custom role to edit it.</span></div>
+        <div id="tm-roles" class="grid"></div>
+        <div class="section-head"><h2>Security</h2></div>
+        <section class="panel">
+          <label class="check toggle-row" id="tm-2fa-row"><input type="checkbox" id="tm-require2fa" />
+            <span><b>Require two-factor login for everyone</b><small id="tm-2fa-note">Accounts without it must set it up before they can do anything else. Only a super admin can change this.</small></span></label>
+        </section>
+        <p id="tm-error" class="error" role="alert"></p>
+      </main>
     </div>
   </div>
 
@@ -333,6 +416,105 @@
         <button type="submit" class="danger">Rotate password</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Team: new / edit account -->
+  <dialog id="user-dialog" class="modal">
+    <form id="user-form">
+      <div class="modal-head">
+        <h2 id="u-title">New account</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <label class="field-label" for="u-name">Name</label>
+      <input id="u-name" required maxlength="80" autocomplete="off" />
+      <label class="field-label" for="u-email">Email</label>
+      <input id="u-email" type="email" required maxlength="200" autocomplete="off" />
+      <label class="field-label" for="u-role">Role</label>
+      <select id="u-role" required></select>
+      <p class="hint" id="u-role-hint"></p>
+      <div id="u-existing" hidden>
+        <label class="check toggle-row"><input type="checkbox" id="u-active" />
+          <span><b>Can log in</b><small>Turn off to lock this account out without deleting it.</small></span></label>
+        <p class="hint" id="u-status"></p>
+        <div class="row-buttons">
+          <button type="button" id="u-reset-pw" class="ghost small-btn">Reset password</button>
+          <button type="button" id="u-reset-2fa" class="ghost small-btn">Turn off 2FA (lost phone)</button>
+          <button type="button" id="u-delete" class="ghost small-btn danger-text">Delete account</button>
+        </div>
+      </div>
+      <div id="u-secret" class="secret-box" hidden>
+        <p><b>Temporary password</b>: give it to <span id="u-secret-who"></span> privately. It is shown only once; they choose their own at first login.</p>
+        <div class="conn-row"><code id="u-secret-value"></code><button type="button" id="u-secret-copy">Copy</button></div>
+      </div>
+      <p id="u-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" data-close>Close</button>
+        <button type="submit" class="primary" id="u-save">Create account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Team: new / edit role -->
+  <dialog id="role-dialog" class="modal wide">
+    <form id="role-form">
+      <div class="modal-head">
+        <h2 id="r-title">New role</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="two-col">
+        <div>
+          <label class="field-label" for="ro-name">Name</label>
+          <input id="ro-name" required maxlength="60" placeholder="Blog developer" autocomplete="off" />
+        </div>
+        <div>
+          <label class="field-label" for="ro-desc">Description <span class="muted">(optional)</span></label>
+          <input id="ro-desc" maxlength="200" placeholder="Works on the blog project" autocomplete="off" />
+        </div>
+      </div>
+      <label class="field-label">What this role may do</label>
+      <div id="ro-perms" class="perm-grid"></div>
+      <label class="field-label">On which databases and buckets</label>
+      <div class="scope-choice">
+        <label><input type="radio" name="ro-scope" value="all" checked /><span><b>All of them</b><small>Including ones created later</small></span></label>
+        <label><input type="radio" name="ro-scope" value="some" /><span><b>Only these</b><small>Choose below. New ones they create are added.</small></span></label>
+      </div>
+      <div id="ro-resources" class="resource-pick" hidden></div>
+      <p id="ro-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="ro-delete" class="ghost danger-text" hidden>Delete role</button>
+        <span class="spacer"></span>
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary" id="ro-save">Create role</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Your account -->
+  <dialog id="profile-dialog" class="modal">
+    <div class="modal-head">
+      <h2>Your account</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="profile-head">
+      <span class="avatar big" id="p-avatar"></span>
+      <div><b id="p-email"></b><div class="muted small" id="p-role"></div></div>
+    </div>
+    <form id="p-name-form" class="inline-form">
+      <label class="field-label" for="p-name">Name</label>
+      <div class="conn-row"><input id="p-name" maxlength="80" required /><button type="submit">Save</button></div>
+    </form>
+
+    <h3>Password</h3>
+    <form id="p-password-form">
+      <input id="p-current" type="password" autocomplete="current-password" placeholder="Current password" required />
+      <input id="p-next" type="password" autocomplete="new-password" minlength="10" placeholder="New password (at least 10 characters)" required />
+      <button type="submit" class="small-btn">Change password</button>
+      <p class="hint">Changing it logs you out on every other device.</p>
+    </form>
+
+    <h3>Two-factor login</h3>
+    <div id="p-2fa"></div>
+    <p id="p-error" class="error" role="alert"></p>
   </dialog>
 
   <!-- New database -->

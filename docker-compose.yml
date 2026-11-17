@@ -133,6 +133,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@heaven.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
       SECRET_KEY: ${SECRET_KEY:?set in .env}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}

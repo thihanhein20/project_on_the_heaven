@@ -8,12 +8,14 @@ import { after, before, describe, test } from "node:test";
 import { MongoClient } from "mongodb";
 import pg from "pg";
 import { createClient } from "redis";
+import { currentStep, totpAt } from "../../src/totp.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:8080";
 const PASSWORD = process.env.ADMIN_PASSWORD;
 if (!PASSWORD) throw new Error("Set ADMIN_PASSWORD (e.g. source the stack's .env)");
 const RUN = Date.now().toString(36);
 const ADMIN = { Authorization: `Bearer ${PASSWORD}` };
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@heaven.local";
 
 interface Res<T = any> { status: number; body: T; headers: Headers; text: string }
 
@@ -56,8 +58,12 @@ describe("authentication", () => {
   });
 
   test("wrong password is refused, right password sets a session cookie", async () => {
-    assert.equal((await call("POST", "/api/login", { json: { password: "definitely-wrong" } })).status, 401);
-    const ok = await call("POST", "/api/login", { json: { password: PASSWORD } });
+    assert.equal((await call("POST", "/api/login", { json: { email: ADMIN_EMAIL, password: "definitely-wrong" } })).status, 401);
+    // Unknown emails get the same answer, so they can't be used to find out which accounts exist.
+    const unknown = await call("POST", "/api/login", { json: { email: `nobody-${RUN}@example.com`, password: PASSWORD } });
+    assert.equal(unknown.status, 401);
+    assert.equal(unknown.body.error, "Wrong email or password");
+    const ok = await call("POST", "/api/login", { json: { email: ADMIN_EMAIL, password: PASSWORD } });
     assert.equal(ok.status, 200);
     const cookie = ok.headers.get("set-cookie") ?? "";
     assert.match(cookie, /heaven_session=/);
@@ -454,6 +460,200 @@ describe("file storage", () => {
     assert.notEqual(key, old);
     assert.equal((await call("GET", `/storage/${bucket}`, { headers: { Authorization: `Bearer ${old}` } })).status, 403);
     assert.equal((await call("GET", `/storage/${bucket}`, { headers: auth() })).status, 200);
+  });
+});
+
+describe("accounts, roles and permissions", () => {
+  const dbName = `ci_scope_${RUN}`;
+  const otherDbName = `ci_other_${RUN}`;
+  const bucket = `ci-scope-${RUN}`;
+  const otherBucket = `ci-noaccess-${RUN}`;
+  const devEmail = `dev-${RUN}@example.com`;
+  const adminEmail = `admin-${RUN}@example.com`;
+  let dbId = "", otherDbId = "", bucketId = "", roleId = "", devId = "", adminId = "";
+  let dev = ""; // the limited account's session cookie
+  let devPassword = "dev-own-password-123";
+
+  const as = (cookie: string) => <T = any>(method: string, path: string, json?: unknown) =>
+    call<T>(method, path, { json, headers: { Cookie: cookie } });
+  const login = async (email: string, password: string) => {
+    const r = await call("POST", "/api/login", { json: { email, password } });
+    return { ...r, cookie: (r.headers.get("set-cookie") ?? "").split(";")[0] };
+  };
+  /** Logs in with a temporary password and replaces it, as a new person would. */
+  const firstLogin = async (email: string, temp: string, own: string) => {
+    const l = await login(email, temp);
+    assert.equal(l.status, 200, l.text);
+    assert.equal((await as(l.cookie)("POST", "/api/me/password", { current: temp, next: own })).status, 200);
+    return l.cookie;
+  };
+
+  before(async () => {
+    dbId = (await admin("POST", "/api/databases", { name: dbName, engine: "postgres" })).body.id;
+    otherDbId = (await admin("POST", "/api/databases", { name: otherDbName, engine: "postgres" })).body.id;
+    await admin("POST", "/api/buckets", { name: bucket });
+    await admin("POST", "/api/buckets", { name: otherBucket });
+    const team = await admin("GET", "/api/team");
+    bucketId = team.body.resources.buckets.find((b: any) => b.name === bucket).id;
+    const role = await admin("POST", "/api/roles", {
+      name: `CI dev ${RUN}`, permissions: ["databases.query", "buckets.write"], scopeAll: false, databases: [dbId], buckets: [bucketId],
+    });
+    assert.equal(role.status, 201, role.text);
+    roleId = role.body.id;
+    // "Query" and "upload" need "view": the server adds it.
+    assert.deepEqual(role.body.permissions, ["databases.view", "databases.query", "buckets.view", "buckets.write"]);
+  });
+  after(async () => {
+    await admin("PATCH", "/api/settings", { require2fa: false });
+    for (const id of [devId, adminId]) if (id) await admin("DELETE", `/api/users/${id}`);
+    if (roleId) await admin("DELETE", `/api/roles/${roleId}`);
+    await admin("DELETE", `/api/databases/${dbId}`, { confirm: dbName });
+    await admin("DELETE", `/api/databases/${otherDbId}`, { confirm: otherDbName });
+    await admin("DELETE", `/api/buckets/${bucket}`, { confirm: bucket });
+    await admin("DELETE", `/api/buckets/${otherBucket}`, { confirm: otherBucket });
+  });
+
+  test("a new account gets a temporary password and must choose its own first", async () => {
+    const created = await admin("POST", "/api/users", { email: devEmail.toUpperCase(), name: "CI Dev", roleId });
+    assert.equal(created.status, 201, created.text);
+    devId = created.body.user.id;
+    assert.equal(created.body.user.email, devEmail); // stored lowercase
+    assert.equal((await admin("POST", "/api/users", { email: devEmail, name: "Again", roleId })).status, 409);
+
+    const l = await login(devEmail, created.body.temporaryPassword);
+    assert.equal(l.status, 200);
+    const gated = await as(l.cookie)("GET", "/api/databases");
+    assert.equal(gated.status, 403);
+    assert.equal(gated.body.gate, "change_password");
+    assert.equal((await as(l.cookie)("POST", "/api/me/password", { current: created.body.temporaryPassword, next: "short" })).status, 400);
+    assert.equal((await as(l.cookie)("POST", "/api/me/password", { current: created.body.temporaryPassword, next: devPassword })).status, 200);
+    dev = l.cookie;
+    assert.equal((await as(dev)("GET", "/api/databases")).status, 200);
+  });
+
+  test("a limited role sees only its databases, with passwords left out", async () => {
+    const d = as(dev);
+    const list = await d("GET", "/api/databases");
+    assert.deepEqual(list.body.map((x: any) => x.name), [dbName]);
+    const detail = await d("GET", `/api/databases/${dbId}`);
+    assert.equal(detail.body.connection.passwordHidden, true);
+    assert.match(detail.body.connection.external, /:\*{8}@/);
+    assert.equal((await d("GET", `/api/databases/${otherDbId}`)).status, 404); // outside the role: as if it didn't exist
+    assert.equal((await d("POST", `/api/databases/${otherDbId}/query`, { query: "SELECT 1" })).status, 404);
+    assert.equal((await d("POST", `/api/databases/${dbId}/query`, { query: "SELECT 1 AS one" })).status, 200);
+    assert.equal((await d("DELETE", `/api/databases/${dbId}`, { confirm: dbName })).status, 403);
+    assert.equal((await d("POST", `/api/databases/${dbId}/rotate-password`)).status, 403);
+    assert.equal((await d("POST", "/api/databases", { name: `ci_nope_${RUN}`, engine: "postgres" })).status, 403);
+    for (const path of ["/api/team", "/api/system", "/api/activity"]) assert.equal((await d("GET", path)).status, 403, path);
+  });
+
+  test("storage follows the role too", async () => {
+    const d = as(dev);
+    assert.deepEqual((await d("GET", "/api/buckets")).body.map((b: any) => b.name), [bucket]);
+    const info = await d("GET", `/api/buckets/${bucket}`);
+    assert.equal(info.body.apiKey, undefined); // only "API keys & settings" may see it
+    const up = await call("PUT", `/storage/${bucket}/notes.txt`, { raw: "hi", headers: { Cookie: dev } });
+    assert.equal(up.status, 201, up.text);
+    assert.equal((await d("GET", `/storage/${otherBucket}`)).status, 404);
+    assert.equal((await d("DELETE", `/api/buckets/${bucket}`, { confirm: bucket })).status, 403);
+  });
+
+  test("changing a role applies straight away", async () => {
+    const r = await admin("PUT", `/api/roles/${roleId}`, {
+      name: `CI dev ${RUN}`, permissions: ["databases.query", "databases.credentials", "buckets.write"], scopeAll: false, databases: [dbId], buckets: [bucketId],
+    });
+    assert.equal(r.status, 200, r.text);
+    const detail = await as(dev)("GET", `/api/databases/${dbId}`);
+    assert.equal(detail.body.connection.passwordHidden, false);
+    assert.doesNotMatch(detail.body.connection.external, /\*{8}/);
+  });
+
+  test("two-factor login with an authenticator app, and one-time recovery codes", async () => {
+    const d = as(dev);
+    const setup = await d("POST", "/api/me/2fa/setup");
+    assert.equal(setup.status, 200);
+    assert.match(setup.body.qr, /^<svg/);
+    assert.match(setup.body.uri, /^otpauth:\/\/totp\/Heaven/);
+    assert.equal((await d("POST", "/api/me/2fa/enable", { code: "000000" })).status, 400);
+    const enable = await d("POST", "/api/me/2fa/enable", { code: totpAt(setup.body.secret, currentStep()) });
+    assert.equal(enable.status, 200, enable.text);
+    const codes: string[] = enable.body.recoveryCodes;
+    assert.equal(codes.length, 10);
+
+    // The password alone is no longer enough.
+    const step1 = await login(devEmail, devPassword);
+    assert.equal(step1.body.twoFactor, true);
+    assert.equal(step1.cookie, "");
+    assert.equal((await call("POST", "/api/login/2fa", { json: { ticket: step1.body.ticket, code: "123456" } })).status, 401);
+    assert.equal((await call("POST", "/api/login/2fa", { json: { ticket: "forged", code: codes[0] } })).status, 401);
+    const ok = await call("POST", "/api/login/2fa", { json: { ticket: step1.body.ticket, code: codes[0] } });
+    assert.equal(ok.status, 200, ok.text);
+    assert.match(ok.headers.get("set-cookie") ?? "", /heaven_session=/);
+    assert.equal((await call("POST", "/api/login/2fa", { json: { ticket: step1.body.ticket, code: codes[0] } })).status, 401); // used up
+
+    const team = await admin("GET", "/api/team");
+    assert.equal(team.body.users.find((u: any) => u.id === devId).totpEnabled, true);
+  });
+
+  test("an admin can't touch super admins; the last super admin can't be removed", async () => {
+    const team = await admin("GET", "/api/team");
+    const adminRole = team.body.roles.find((r: any) => r.builtin === "admin");
+    const superRole = team.body.roles.find((r: any) => r.builtin === "super_admin");
+    const superUser = team.body.users.find((u: any) => u.role.builtin === "super_admin" && u.active);
+    const created = await admin("POST", "/api/users", { email: adminEmail, name: "CI Admin", roleId: adminRole.id });
+    adminId = created.body.user.id;
+    const a = as(await firstLogin(adminEmail, created.body.temporaryPassword, "admin-own-password-123"));
+
+    assert.equal((await a("GET", "/api/team")).status, 200);
+    assert.equal((await a("PATCH", `/api/users/${superUser.id}`, { active: false })).status, 403);
+    assert.equal((await a("POST", `/api/users/${superUser.id}/reset-password`)).status, 403);
+    assert.equal((await a("POST", "/api/users", { email: `x-${RUN}@example.com`, name: "X", roleId: superRole.id })).status, 403);
+    assert.equal((await a("PATCH", `/api/users/${adminId}`, { roleId: superRole.id })).status, 400); // not your own role
+    assert.equal((await a("PATCH", "/api/settings", { require2fa: true })).status, 403);
+    assert.equal((await a("PUT", `/api/roles/${adminRole.id}`, { name: "Hacked", permissions: [], scopeAll: true })).status, 400);
+    // A custom role can't include "manage accounts".
+    assert.equal((await a("POST", "/api/roles", { name: `Bad ${RUN}`, permissions: ["users.manage"], scopeAll: true })).status, 400);
+    // But an admin can manage a developer account.
+    assert.equal((await a("PATCH", `/api/users/${devId}`, { name: "CI Developer" })).status, 200);
+
+    const supers = team.body.users.filter((u: any) => u.role.builtin === "super_admin" && u.active);
+    if (supers.length === 1) {
+      assert.equal((await admin("PATCH", `/api/users/${superUser.id}`, { active: false })).status, 400);
+      assert.equal((await admin("DELETE", `/api/users/${superUser.id}`)).status, 400);
+    }
+  });
+
+  test("when 2FA is required, accounts without it must set it up first", async () => {
+    const a = as((await login(adminEmail, "admin-own-password-123")).cookie);
+    assert.equal((await admin("PATCH", "/api/settings", { require2fa: true })).status, 200);
+    try {
+      const gated = await a("GET", "/api/databases");
+      assert.equal(gated.status, 403);
+      assert.equal(gated.body.gate, "setup_2fa");
+      assert.equal((await a("POST", "/api/me/2fa/setup")).status, 200); // the setup itself stays allowed
+      assert.equal((await as(dev)("GET", "/api/databases")).status, 200); // dev has 2FA: not affected
+    } finally {
+      assert.equal((await admin("PATCH", "/api/settings", { require2fa: false })).status, 200);
+    }
+    assert.equal((await a("GET", "/api/databases")).status, 200);
+  });
+
+  test("deactivating an account logs it out; a role in use can't be deleted", async () => {
+    const a = as((await login(adminEmail, "admin-own-password-123")).cookie);
+    assert.equal((await a("GET", "/api/databases")).status, 200);
+    assert.equal((await admin("PATCH", `/api/users/${adminId}`, { active: false })).status, 200);
+    assert.equal((await a("GET", "/api/databases")).status, 401);
+    assert.equal((await login(adminEmail, "admin-own-password-123")).status, 401);
+    assert.equal((await admin("DELETE", `/api/roles/${roleId}`)).status, 409);
+  });
+
+  test("the activity history says who did what", async () => {
+    const items: any[] = (await admin("GET", "/api/activity?limit=200")).body.items;
+    const created = items.find((i) => i.kind === "account.created" && i.target === devEmail);
+    assert.equal(created.actor, "server key");
+    assert.ok(items.some((i) => i.kind === "account.2fa_enabled" && i.actor === devEmail));
+    assert.ok(items.some((i) => i.kind === "account.recovery_code_used" && i.actor === devEmail));
+    assert.ok(items.some((i) => i.kind === "account.updated" && i.actor === adminEmail));
   });
 });
 

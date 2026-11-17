@@ -50,6 +50,7 @@ Settings to check in `.env`:
 
 | Setting | Set it to |
 |---|---|
+| `ADMIN_EMAIL` | Your email: the first super admin account (or run `ADMIN_EMAIL=you@example.com ./scripts/init-env.sh`) |
 | `PUBLIC_HOST` | Droplet IP, or a DNS name like `db.example.com` pointing to it |
 | `DASHBOARD_DOMAIN` | e.g. `heaven.example.com` (A record → droplet IP). Gets HTTPS automatically. |
 | `POSTGRES_BIND` / `MONGO_BIND` / `REDIS_BIND` | `127.0.0.1` if all your apps run on this droplet. `0.0.0.0` if apps elsewhere must connect. |
@@ -79,7 +80,16 @@ docker compose ps                # everything should be "running" / "healthy"
 docker compose logs -f panel     # control panel + monitor logs
 ```
 
-Open `https://DASHBOARD_DOMAIN` and log in with the admin password.
+Open `https://DASHBOARD_DOMAIN` and log in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Then:
+
+1. Click your name (bottom left) → **Turn on two-factor login**, scan the QR code with Google
+   Authenticator and save the recovery codes in your password manager.
+2. Optionally change your password there too. (`ADMIN_PASSWORD` in `.env` stays the server key
+   that scripts like `backup.sh` use.)
+3. **Team** page: add accounts for other people, with the built-in Admin role or your own roles,
+   and turn on **Require two-factor login for everyone** if others will log in.
+
+Locked out (lost phone, forgotten password)? `./scripts/reset-login.sh you@example.com` on the server.
 
 **No domain?** Leave `DASHBOARD_DOMAIN=localhost` and use an SSH tunnel:
 `ssh -L 8080:127.0.0.1:8080 root@YOUR_DROPLET_IP`, then open http://localhost:8080.

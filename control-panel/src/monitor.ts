@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { config } from "./config.js";
 import { decrypt } from "./crypto.js";
 import { engines } from "./engines/index.js";
+import { pruneSessions } from "./accounts.js";
 import { type HealthState, nextHealth, pruneActivity, record } from "./activity.js";
 import { type DatabaseRecord, latencySummaries, listDatabases, pruneChecks, recordCheck } from "./meta.js";
 
@@ -94,6 +95,7 @@ export function startMonitor(log: FastifyBaseLogger): () => void {
     pruneChecks(config.retentionDays)
       .then((n) => n && log.info({ removed: n }, "pruned old latency checks"))
       .catch((err) => log.error({ err }, "prune failed"));
+    pruneSessions().catch((err) => log.error({ err }, "session prune failed"));
     pruneActivity(config.activityRetentionDays)
       .then((n) => n && log.info({ removed: n }, "pruned old activity"))
       .catch((err) => log.error({ err }, "activity prune failed"));
