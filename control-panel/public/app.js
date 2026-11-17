@@ -1,6 +1,7 @@
 import { $, api, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onUnauthorized, setTheme, toast } from "./common.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
+import { ago, autoRefreshActivity, initServer, refreshBanner, showActivity, showServer } from "./server.js";
 
 const SLOW_MS = 100;
 const REFRESH_MS = 15000;
@@ -23,12 +24,11 @@ function statusOf(lat) {
   return { cls: "up", text: "up" };
 }
 
-function ago(date) {
-  if (!date) return "never";
-  const s = Math.round((Date.now() - new Date(date).getTime()) / 1000);
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  return `${Math.round(s / 3600)}h ago`;
+function sizeText(size, engine) {
+  if (!size || size.bytes == null) return null;
+  const unit = { postgres: "table", mongo: "collection", redis: "key" }[engine];
+  const items = size.items == null ? "" : `${size.approximate ? "over " : ""}${size.items.toLocaleString()} ${unit}${size.items === 1 ? "" : "s"}`;
+  return { bytes: fmtBytes(size.bytes), items };
 }
 
 // ---------- views ----------
@@ -49,16 +49,21 @@ function showApp() {
 }
 
 // Everything lives in the URL hash:
-//   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>
+//   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>,
+//   #server, #activity
+const TABS = ["databases", "storage", "server", "activity"];
+
 function route() {
-  const [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
-  const storage = tab === "storage";
-  $("tab-databases").hidden = storage;
-  $("tab-storage").hidden = !storage;
+  let [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
+  if (!TABS.includes(tab)) tab = "databases";
+  for (const t of TABS) $(`tab-${t}`).hidden = t !== tab;
   document.querySelectorAll(".tabs a").forEach((a) =>
-    a.setAttribute("aria-current", a.getAttribute("href") === `#${storage ? "storage" : "databases"}` ? "page" : "false"),
+    a.setAttribute("aria-current", a.getAttribute("href") === `#${tab}` ? "page" : "false"),
   );
-  if (storage) return showStorage(rest.map(decodeURIComponent));
+  refreshBanner();
+  if (tab === "storage") return showStorage(rest.map(decodeURIComponent));
+  if (tab === "server") return showServer();
+  if (tab === "activity") return showActivity();
   if (rest[0]) return showDbPage(rest[0], rest[1] || "overview");
   showHome();
 }
@@ -108,6 +113,7 @@ document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListen
 document.addEventListener("themechange", () => { if (current && currentSub === "overview") loadChart(); });
 initStorage();
 initExplorer();
+initServer();
 
 // ---------- sparkline / chart ----------
 function sparkline(points) {
@@ -257,6 +263,9 @@ async function renderHomeStats(dbs, seq) {
 let refreshSeq = 0; // only the newest refresh may draw: a slow, older one must not overwrite it
 
 async function refresh() {
+  refreshBanner();
+  if (!$("tab-server").hidden) return showServer();
+  if (!$("tab-activity").hidden) return autoRefreshActivity();
   if ($("tab-databases").hidden) return;
   if (!$("db-page").hidden) {
     if (current && currentSub === "overview") loadDetail(current.id); // keep latency fresh
@@ -282,7 +291,7 @@ async function refresh() {
     return `<button class="card" data-id="${db.id}">
       <div class="card-top">
         <span class="engine-mark" data-engine="${db.engine}"><svg class="ic"><use href="#i-db"/></svg></span>
-        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}</span></span>
+        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}${sizeText(db.size, db.engine) ? ` · ${sizeText(db.size, db.engine).bytes}` : ""}</span></span>
         <span class="status ${st.cls}">${st.cls ? st.text : "pending"}</span>
       </div>
       <div class="card-metric">
@@ -326,11 +335,13 @@ async function loadDetail(id) {
     $("d-status").className = `status ${st.cls}`;
     $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
     const ms = (v) => (v == null ? "–" : `${fmtMs(v)}<small>ms</small>`);
+    const size = sizeText(db.size, db.engine);
     $("d-stats").innerHTML = [
       ["Latest check", lat?.lastOk ? ms(lat.lastLatencyMs) : "–", ago(lat?.lastCheckedAt)],
       ["Average", ms(lat?.avgMs), "Last 24 hours"],
       ["95th percentile", ms(lat?.p95Ms), "95% of checks were faster"],
       ["Uptime", fmtPct(lat?.uptimePct), `${(lat?.checks ?? 0).toLocaleString()} checks in 24 hours`],
+      ["Size", size?.bytes ?? "–", size ? `${size.items}${db.engine === "redis" ? " · in memory" : ""}` : "Measured every 5 minutes"],
     ].map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
     renderConn();
     $("d-failures").innerHTML = db.recentFailures.length
@@ -400,6 +411,37 @@ $("delete-form").addEventListener("submit", async (e) => {
     document.querySelector(`#db-list .card[data-id="${current.id}"]`)?.remove();
     location.hash = "databases";
   } catch (err) { $("d-error").textContent = err.message; }
+});
+
+// ---------- rotate password ----------
+$("d-rotate").addEventListener("click", () => {
+  if (!current) return;
+  $("r-user").textContent = current.username;
+  $("r-name").textContent = current.name;
+  $("rotate-error").textContent = "";
+  $("r-note").textContent = current.engine === "mongo"
+    ? "Apps that are connected right now stay connected until they reconnect; new connections need the new password."
+    : "Apps that are connected right now are disconnected and must reconnect with the new password.";
+});
+
+$("rotate-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  const btn = e.submitter;
+  btn.disabled = true;
+  $("rotate-error").textContent = "";
+  try {
+    const db = await api(`/api/databases/${current.id}/rotate-password`, { method: "POST" });
+    current = { ...current, connection: db.connection };
+    revealed = true;
+    renderConn();
+    $("rotate-dialog").close();
+    toast(`New password for ${db.name}. Update your apps.`);
+  } catch (err) {
+    $("rotate-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 // ---------- create ----------

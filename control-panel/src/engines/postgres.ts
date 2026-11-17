@@ -63,6 +63,34 @@ export const postgresEngine: Engine = {
     await admin.query(`DROP ROLE IF EXISTS ${escapeIdentifier(username)}`);
   },
 
+  async setPassword(_name, username, password) {
+    await admin.query(`ALTER ROLE ${escapeIdentifier(username)} PASSWORD ${escapeLiteral(password)}`);
+    // Sessions opened with the old password stay logged in otherwise.
+    await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", [username]);
+  },
+
+  async size(name) {
+    const { rows } = await admin.query("SELECT pg_database_size($1)::bigint AS bytes", [name]);
+    // Counting tables needs a connection to that database; the admin pool is on "postgres".
+    const client = new pg.Client({
+      host: config.postgres.host, port: config.postgres.port,
+      user: config.postgres.user, password: config.postgres.password, database: name,
+    });
+    let items: number | undefined;
+    try {
+      await client.connect();
+      const r = await client.query(
+        "SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'",
+      );
+      items = r.rows[0].n;
+    } catch {
+      /* size alone is still useful */
+    } finally {
+      await client.end().catch(() => {});
+    }
+    return { bytes: Number(rows[0].bytes), items };
+  },
+
   async ping(db, password, timeoutMs) {
     const pool = probeFor(db, password, timeoutMs);
     const client = await pool.connect();

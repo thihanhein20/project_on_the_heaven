@@ -19,6 +19,12 @@ cd "$DIR"
 
 log() { echo "[deploy] $*"; }
 
+# Adds an entry to the dashboard's Activity page (best effort).
+announce() {
+  [ -f scripts/lib/report.sh ] && [ -f .env ] || return 0
+  ( set -a; . ./.env; set +a; . scripts/lib/report.sh; report "$@" ) || true
+}
+
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1 && return 0
@@ -58,6 +64,7 @@ case "$PHASE" in
     if docker compose up -d --build --remove-orphans && healthy; then
       echo "$REVISION" > .deployed-revision
       log "release $REVISION is live and healthy"
+      announce info deploy.finished "Deployed release ${REVISION:0:12}"
       docker compose ps
       exit 0
     fi
@@ -71,6 +78,7 @@ case "$PHASE" in
       rsync -a --delete --exclude .env --exclude backups --exclude .previous .previous/ ./
       if docker compose up -d --build --remove-orphans && healthy; then
         log "rollback complete: the previous release is running again"
+        announce error deploy.rolled_back "Release ${REVISION:0:12} failed its health check, so the previous release was put back"
       else
         echo "::error::Rollback also failed: check the server by hand (docker compose logs)"
       fi

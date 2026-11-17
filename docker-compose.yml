@@ -6,8 +6,17 @@
 
 name: heaven
 
+# Every container's log is capped at 3 files of 10 MB, so logs can never fill the disk.
+# Read them with: docker compose logs <service>   (history of important events: dashboard → Activity)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   certs:
+    logging: *logging
     # Reuses the MongoDB image because it already ships openssl.
     image: mongo:8
     entrypoint: ["/bin/sh", "/generate.sh"]
@@ -19,6 +28,7 @@ services:
     restart: "no"
 
   postgres:
+    logging: *logging
     image: postgres:17-alpine
     restart: unless-stopped
     depends_on:
@@ -54,6 +64,7 @@ services:
     networks: [heaven_net]
 
   mongo:
+    logging: *logging
     image: mongo:8
     restart: unless-stopped
     depends_on:
@@ -70,6 +81,9 @@ services:
       - --tlsCAFile
       - /certs/mongo/ca.crt
       - --tlsAllowConnectionsWithoutCertificates
+      # MongoDB's cache would otherwise take half the server's RAM. 0.25 GB suits a 1-2 GB droplet.
+      - --wiredTigerCacheSizeGB
+      - ${MONGO_CACHE_GB:-0.25}
     volumes:
       - mongodata:/data/db
       - certs:/certs:ro
@@ -83,6 +97,7 @@ services:
     networks: [heaven_net]
 
   redis:
+    logging: *logging
     image: redis:8-alpine
     restart: unless-stopped
     depends_on:
@@ -107,6 +122,7 @@ services:
     networks: [heaven_net]
 
   panel:
+    logging: *logging
     build: ./control-panel
     restart: unless-stopped
     depends_on:
@@ -135,6 +151,7 @@ services:
       PUBLIC_REDIS_PORT: ${PUBLIC_REDIS_PORT:-6380}
       CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS:-30}
       RETENTION_DAYS: ${RETENTION_DAYS:-14}
+      ACTIVITY_RETENTION_DAYS: ${ACTIVITY_RETENTION_DAYS:-180}
       STORAGE_ROOT: /data/files
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
     volumes:
@@ -145,6 +162,7 @@ services:
     networks: [heaven_net]
 
   caddy:
+    logging: *logging
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on: [panel]

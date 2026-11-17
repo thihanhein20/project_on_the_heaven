@@ -63,6 +63,10 @@ export const config = {
   checkIntervalSeconds: int("CHECK_INTERVAL_SECONDS", 30),
   checkTimeoutMs: int("CHECK_TIMEOUT_MS", 5000),
   retentionDays: int("RETENTION_DAYS", 14),
+  /** How long the Activity page keeps events. */
+  activityRetentionDays: int("ACTIVITY_RETENTION_DAYS", 180),
+  /** How often database/bucket sizes and server disk/memory are measured. */
+  sizeIntervalSeconds: int("SIZE_INTERVAL_SECONDS", 300),
 };
 
 export type Config = typeof config;

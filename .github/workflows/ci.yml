@@ -43,7 +43,7 @@ jobs:
 
       - name: Check shell scripts parse
         working-directory: .
-        run: for f in scripts/*.sh scripts/tests/*.sh infra/certs/generate.sh .devcontainer/start.sh; do bash -n "$f"; done
+        run: for f in scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh infra/certs/generate.sh infra/redis/start.sh .devcontainer/start.sh; do bash -n "$f"; done
 
       - name: Deploy script tests (with a stand-in docker)
         working-directory: .

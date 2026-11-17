@@ -17,7 +17,16 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
-- **Backups**: `scripts/backup.sh` dumps all databases and files; `scripts/restore.sh` restores them
+- **Server page**: disk, memory, swap and Redis memory, plus how much space every database and
+  bucket uses. A banner warns on every page when the disk or Redis memory is nearly full.
+- **Activity history**: logins and wrong passwords, databases and buckets created or deleted,
+  password and key changes, databases going down and coming back, backups and deploys.
+  Stored in Heaven's own database, so it survives restarts and deploys.
+- **Rotate password**: one click gives a database's user a new password; the old one stops working.
+- **Backups**: `scripts/backup.sh` dumps all databases and files and can upload an **encrypted**
+  copy to DigitalOcean Spaces (or any S3-compatible storage). `scripts/fetch-backup.sh` and
+  `scripts/restore.sh` bring them back on a new server.
+- **Logs** of every container are capped (3 × 10 MB), so they can't fill the disk.
 
 ```
  your apps ──(connection string)──▶ Postgres / MongoDB / Redis ◀──(ping every 30s)──┐
@@ -175,13 +184,14 @@ Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `panel`, `caddy` |
+| `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `redis`, `panel`, `caddy` |
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |
 | `control-panel/src/storage*.ts` | File storage: safe path handling, upload/download, signed links, bucket API |
-| `control-panel/src/explorer.ts`, `mongo-shell.ts` | Schema reading, query console, mongosh-style command parser |
+| `control-panel/src/explorer.ts`, `mongo-shell.ts`, `redis-shell.ts` | Schema reading, query console, mongosh-style and redis-cli-style parsers |
+| `control-panel/src/activity.ts`, `system.ts` | Activity history; disk, memory and size measurements |
 | `control-panel/public/` | Dashboard (plain HTML/CSS/JS, no build step) |
-| `scripts/` | `init-env.sh`, `backup.sh`, `restore.sh` |
+| `scripts/` | `init-env.sh`, `backup.sh`, `fetch-backup.sh`, `restore.sh`, `deploy-remote.sh` |
 
 **Isolation.** For Postgres, each database gets an owner role and `CONNECT` is revoked from
 everyone else. For MongoDB, each database gets a user with `dbOwner` on that database only.
@@ -219,7 +229,16 @@ dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
 | `GET` | `/api/databases/:id/schema` | Tables/collections, columns, keys and relationships |
 | `POST` | `/api/databases/:id/query` | `{"query": "SELECT ..."}` or `{"query": "db.users.find({})"}`; runs as that database's own user |
 | `DELETE` | `/api/databases/:id` | Body `{"confirm": "<name>"}`; drops the database and its user |
+| `POST` | `/api/databases/:id/rotate-password` | New password for the database's user; returns the new connection strings |
 | `GET` | `/healthz` | Liveness |
+
+**Server and activity**
+
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/system` | Disk, memory, Redis memory, size of each database and bucket, last backup (`?fresh=1` measures now) |
+| `GET` | `/api/activity?limit=50&filter=problems&before=<id>` | Activity history, newest first |
+| `POST` | `/api/activity` | `{"kind": "backup.finished", "level": "info", "message": "..."}`; for your own scripts |
 
 **Buckets (admin)**
 

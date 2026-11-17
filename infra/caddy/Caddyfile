@@ -2,5 +2,10 @@
 # Point the domain's DNS A record at your droplet before starting.
 {$DASHBOARD_DOMAIN:localhost} {
 	encode gzip
+	# One line per request in `docker compose logs caddy` (passwords, cookies and keys are left out).
+	log {
+		output stdout
+		format json
+	}
 	reverse_proxy panel:8080
 }

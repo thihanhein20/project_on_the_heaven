@@ -128,6 +128,40 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.click('[data-theme-choice="system"]');
   });
 
+  step("rotate the password from the connection panel", async () => {
+    await page.click('#d-tabs a[data-sub="overview"]');
+    const before = await page.evaluate(async (id) => (await (await fetch(`/api/databases/${id}`)).json()).connection.external, await page.evaluate(() => location.hash.split("/")[1]));
+    await page.click("#d-rotate");
+    await page.locator("#rotate-dialog[open]").waitFor();
+    assert.equal(await page.textContent("#r-name"), DB);
+    await page.click('#rotate-form button[type="submit"]');
+    await page.locator(".toast", { hasText: `New password for ${DB}` }).waitFor();
+    const shown = (await page.textContent("#d-ext")) ?? "";
+    assert.doesNotMatch(shown, /••••/); // the new connection string is shown in full, ready to copy
+    assert.notEqual(shown, before);
+  });
+
+  step("server page: disk, memory and the size of each database", async () => {
+    await page.click('.tabs a[href="#server"]');
+    await page.locator("#sv-stats .stat .meter").first().waitFor();
+    await page.click("#sv-refresh");
+    await page.locator(".usage-row", { hasText: DB }).waitFor();
+    assert.match((await page.textContent(`.usage-row:has-text("${DB}") .u-size`)) ?? "", /\d+(\.\d)? (KB|MB)/);
+    assert.match((await page.textContent("#sv-stats")) ?? "", /Disk[\s\S]*Memory[\s\S]*Redis memory[\s\S]*Last backup/);
+  });
+
+  step("activity page lists what just happened, and filters problems", async () => {
+    await page.click('.tabs a[href="#activity"]');
+    await page.locator(`.act[data-kind="database.created"]`, { hasText: DB }).waitFor();
+    await page.locator(`.act[data-kind="database.password_rotated"]`, { hasText: DB }).waitFor();
+    await page.locator(`.act[data-kind="auth.login_failed"]`).first().waitFor(); // the wrong password at the start
+    await page.click('#ac-filter [data-filter="problems"]');
+    await page.waitForFunction(() => !document.querySelector('.act[data-level="info"]'));
+    assert.ok((await page.locator(".act").count()) > 0);
+    await page.click('#ac-filter [data-filter="all"]');
+    await page.goto(`${BASE}/#databases`);
+  });
+
   step("delete the database from the danger zone", async () => {
     await page.goto(`${BASE}/#databases`);
     await page.locator(`#db-list .card:has-text("${DB}")`).click();

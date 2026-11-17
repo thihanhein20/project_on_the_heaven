@@ -35,6 +35,9 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01M11 7.5h5.5M11 16.5h5.5"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l9 15.5H3zM12 10.5v4M12 17.5h.01"/></symbol>
   </svg>
 
   <!-- Login -->
@@ -64,6 +67,8 @@
       <nav class="tabs" aria-label="Sections">
         <a href="#databases"><svg class="ic"><use href="#i-db"/></svg><span>Databases</span></a>
         <a href="#storage"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></a>
+        <a href="#server"><svg class="ic"><use href="#i-server"/></svg><span>Server</span></a>
+        <a href="#activity"><svg class="ic"><use href="#i-history"/></svg><span>Activity</span></a>
       </nav>
       <div class="sidebar-foot">
         <div class="theme-switch" role="radiogroup" aria-label="Theme">
@@ -76,6 +81,7 @@
     </aside>
 
     <div class="main-area">
+      <div id="sys-banner" class="banner" role="status" hidden></div>
       <!-- ================= Databases ================= -->
       <main class="container" id="tab-databases">
         <div id="db-home">
@@ -146,7 +152,10 @@
                   <h2>Connection strings</h2>
                   <p class="muted small">Put one in your app's <code>.env</code>, for example <code>DATABASE_URL=…</code></p>
                 </div>
-                <button id="d-reveal" class="small-btn ghost"><svg class="ic"><use href="#i-key"/></svg>Show passwords</button>
+                <div class="panel-actions">
+                  <button id="d-reveal" class="small-btn ghost"><svg class="ic"><use href="#i-key"/></svg>Show passwords</button>
+                  <button id="d-rotate" class="small-btn ghost" data-open="rotate-dialog"><svg class="ic"><use href="#i-refresh"/></svg>Rotate password</button>
+                </div>
               </div>
               <div class="conn">
                 <label>From the internet <span class="muted">(apps hosted elsewhere)</span></label>
@@ -265,8 +274,66 @@
           </section>
         </div>
       </main>
+
+      <!-- ================= Server ================= -->
+      <main class="container" id="tab-server" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Server</h1>
+            <p class="subtitle">Disk, memory and the space each database and bucket uses. Measured every 5 minutes.</p>
+          </div>
+          <button id="sv-refresh" class="small-btn"><svg class="ic"><use href="#i-refresh"/></svg>Measure now</button>
+        </header>
+        <div id="sv-stats" class="stat-row"></div>
+        <div class="section-head">
+          <h2>Space used</h2>
+          <span id="sv-note" class="muted small"></span>
+        </div>
+        <section class="panel flush"><div id="sv-usage" class="usage"></div></section>
+        <p id="sv-error" class="error" role="alert"></p>
+      </main>
+
+      <!-- ================= Activity ================= -->
+      <main class="container" id="tab-activity" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Activity</h1>
+            <p class="subtitle">Logins, changes, outages, warnings and backups on this server, newest first.</p>
+          </div>
+          <div class="segmented" id="ac-filter">
+            <button data-filter="all" class="active">All</button>
+            <button data-filter="problems">Problems only</button>
+          </div>
+        </header>
+        <section class="panel flush" id="ac-panel"><ol id="ac-list" class="activity"></ol></section>
+        <div id="ac-empty" class="empty-card" hidden>
+          <span class="empty-icon"><svg class="ic"><use href="#i-history"/></svg></span>
+          <h3>Nothing here yet</h3>
+          <p class="muted" id="ac-empty-text">Events appear here as they happen.</p>
+        </div>
+        <div class="load-more"><button id="ac-more" class="ghost" hidden>Load older</button></div>
+        <p id="ac-error" class="error" role="alert"></p>
+      </main>
     </div>
   </div>
+
+  <!-- Rotate a database password -->
+  <dialog id="rotate-dialog" class="modal">
+    <form id="rotate-form">
+      <div class="modal-head">
+        <h2>Rotate password</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <p>Creates a new password for <code id="r-user"></code>. The old password stops working straight away, so
+        update the connection string in every app that uses <b id="r-name"></b>.</p>
+      <p class="hint" id="r-note"></p>
+      <p id="rotate-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="danger">Rotate password</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- New database -->
   <dialog id="create-db-dialog" class="modal">

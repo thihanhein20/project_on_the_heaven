@@ -163,6 +163,36 @@ describe("PostgreSQL database lifecycle", () => {
     assert.ok(series.body.points.length >= 1);
   });
 
+  test("size is measured: bytes on disk and the number of tables", async () => {
+    const sys = await admin("GET", "/api/system?fresh=1");
+    const me = sys.body.databases.find((d: any) => d.id === id);
+    assert.ok(me.bytes > 1_000_000, JSON.stringify(me)); // an empty Postgres database is ~7 MB
+    assert.equal(me.items, 3); // app_notes, users, posts
+    assert.equal((await admin("GET", `/api/databases/${id}`)).body.size.items, 3);
+  });
+
+  test("rotate password: the old one is refused, the new one works, data is kept", async () => {
+    const r = await admin("POST", `/api/databases/${id}/rotate-password`);
+    assert.equal(r.status, 200, r.text);
+    const newUrl: string = r.body.connection.external;
+    assert.notEqual(newUrl, externalUrl);
+    const open = (url: string) => new pg.Client({ connectionString: url.replace("?sslmode=require", ""), ssl: { rejectUnauthorized: false } });
+    const old = open(externalUrl);
+    await assert.rejects(old.connect(), /password authentication failed/);
+    await old.end().catch(() => {});
+    const client = open(newUrl);
+    await client.connect();
+    try {
+      assert.deepEqual((await client.query("SELECT body FROM app_notes")).rows, [{ body: "from the app" }]);
+    } finally {
+      await client.end();
+    }
+    externalUrl = newUrl;
+    // The latency monitor and the console switch to the new password too.
+    assert.equal((await admin("POST", `/api/databases/${id}/check`)).body.ok, true);
+    assert.equal((await query(id, "SELECT 1 AS one")).status, 200);
+  });
+
   test("delete needs the exact name", async () => {
     assert.equal((await admin("DELETE", `/api/databases/${id}`, { confirm: "nope" })).status, 400);
   });
@@ -194,6 +224,30 @@ describe("MongoDB database lifecycle", () => {
     } finally {
       await client.close();
     }
+  });
+
+  test("rotate password: the old one is refused, the new one works", async () => {
+    const r = await admin("POST", `/api/databases/${id}/rotate-password`);
+    assert.equal(r.status, 200, r.text);
+    const old = new MongoClient(externalUrl, { serverSelectionTimeoutMS: 10_000 });
+    await assert.rejects(old.connect(), /Authentication failed/i);
+    await old.close().catch(() => {});
+    externalUrl = r.body.connection.external;
+    const client = new MongoClient(externalUrl, { serverSelectionTimeoutMS: 10_000 });
+    await client.connect();
+    try {
+      assert.equal(await client.db().collection("app_events").countDocuments(), 1);
+    } finally {
+      await client.close();
+    }
+    assert.equal((await admin("POST", `/api/databases/${id}/check`)).body.ok, true);
+  });
+
+  test("size is measured: collections", async () => {
+    const sys = await admin("GET", "/api/system?fresh=1");
+    const me = sys.body.databases.find((d: any) => d.id === id);
+    assert.ok(me.bytes > 0, JSON.stringify(me));
+    assert.equal(me.items, 1); // app_events
   });
 
   test("query console: mongosh-style commands", async () => {
@@ -289,6 +343,30 @@ describe("Redis database lifecycle", () => {
     assert.ok(r.body.keys.every((k: any) => k.key.startsWith(prefix)));
   });
 
+  test("size is measured: memory of the app's own keys", async () => {
+    const sys = await admin("GET", "/api/system?fresh=1");
+    const me = sys.body.databases.find((d: any) => d.id === id);
+    assert.ok(me.bytes > 0, JSON.stringify(me));
+    assert.ok(me.items >= 2, JSON.stringify(me));
+    assert.ok(sys.body.redis.maxBytes > 0 && sys.body.redis.usedBytes > 0);
+  });
+
+  test("rotate password: the old one is refused and open connections are closed", async () => {
+    const before = await connect();
+    const r = await admin("POST", `/api/databases/${id}/rotate-password`);
+    assert.equal(r.status, 200, r.text);
+    await assert.rejects(before.get(`${prefix}greeting`)); // disconnected by the rotation
+    before.destroy();
+    await assert.rejects(connect(), /WRONGPASS|invalid username-password/i);
+    externalUrl = r.body.connection.external;
+    const c = await connect();
+    try {
+      assert.equal(await c.get(`${prefix}greeting`), "hello");
+    } finally {
+      c.destroy();
+    }
+  });
+
   test("latency monitor works for Redis", async () => {
     const r = await admin("POST", `/api/databases/${id}/check`);
     assert.equal(r.body.ok, true, r.text);
@@ -376,5 +454,64 @@ describe("file storage", () => {
     assert.notEqual(key, old);
     assert.equal((await call("GET", `/storage/${bucket}`, { headers: { Authorization: `Bearer ${old}` } })).status, 403);
     assert.equal((await call("GET", `/storage/${bucket}`, { headers: auth() })).status, 200);
+  });
+});
+
+describe("activity history", () => {
+  test("needs login", async () => {
+    assert.equal((await call("GET", "/api/activity")).status, 401);
+    assert.equal((await call("POST", "/api/activity", { json: { kind: "backup.finished", message: "x" } })).status, 401);
+  });
+
+  test("records what happened above, newest first", async () => {
+    const r = await admin("GET", "/api/activity?limit=200");
+    assert.equal(r.status, 200);
+    const items: any[] = r.body.items;
+    const has = (kind: string, target?: string) => items.some((i) => i.kind === kind && (!target || i.target === target));
+    assert.ok(has("database.created", `ci_pg_${RUN}`));
+    assert.ok(has("database.password_rotated", `ci_pg_${RUN}`));
+    assert.ok(has("database.deleted", `ci_redis_${RUN}`));
+    assert.ok(has("bucket.created", `ci-bucket-${RUN}`));
+    assert.ok(has("bucket.key_rotated", `ci-bucket-${RUN}`));
+    assert.ok(has("auth.login_failed"));
+    assert.ok(items.every((i, n) => n === 0 || items[n - 1].id > i.id), "newest first");
+    // Never store secrets in the history.
+    assert.doesNotMatch(JSON.stringify(items), new RegExp(PASSWORD!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  });
+
+  test("filter: problems only, and paging with before", async () => {
+    const problems = await admin("GET", "/api/activity?filter=problems&limit=50");
+    assert.ok(problems.body.items.length > 0);
+    assert.ok(problems.body.items.every((i: any) => i.level === "warn" || i.level === "error"));
+    const page1 = await admin("GET", "/api/activity?limit=3");
+    assert.equal(page1.body.items.length, 3);
+    assert.equal(page1.body.more, true);
+    const page2 = await admin("GET", `/api/activity?limit=3&before=${page1.body.items[2].id}`);
+    assert.ok(page2.body.items.every((i: any) => i.id < page1.body.items[2].id));
+  });
+
+  test("scripts can add entries (backups), Heaven's own kinds are reserved", async () => {
+    const ok = await admin("POST", "/api/activity", { kind: "backup.finished", message: `Backup ${RUN} finished: 1 MB` });
+    assert.equal(ok.status, 201, ok.text);
+    assert.equal((await admin("POST", "/api/activity", { kind: "database.deleted", message: "fake" })).status, 400);
+    assert.equal((await admin("POST", "/api/activity", { kind: "no dots", message: "x" })).status, 400);
+    assert.equal((await admin("POST", "/api/activity", { kind: "backup.finished", message: "" })).status, 400);
+    const sys = await admin("GET", "/api/system");
+    assert.equal(sys.body.lastBackup.message, `Backup ${RUN} finished: 1 MB`);
+  });
+});
+
+describe("server resources", () => {
+  test("disk and memory of the server", async () => {
+    const r = await admin("GET", "/api/system");
+    assert.equal(r.status, 200);
+    const { disk, memory } = r.body;
+    assert.ok(disk.totalBytes > 0 && disk.freeBytes > 0 && disk.usedPct >= 0 && disk.usedPct <= 100);
+    assert.ok(["ok", "warn", "critical"].includes(disk.level));
+    assert.ok(memory.totalBytes > 0 && memory.availableBytes > 0);
+  });
+
+  test("needs login", async () => {
+    assert.equal((await call("GET", "/api/system")).status, 401);
   });
 });

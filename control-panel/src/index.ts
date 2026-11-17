@@ -4,17 +4,20 @@ import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError } from "zod";
+import { migrateActivity, record, setActivityLogger } from "./activity.js";
 import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
 import { meta, migrate } from "./meta.js";
-import { startMonitor } from "./monitor.js";
+import { loadHealth, startMonitor } from "./monitor.js";
 import { registerRoutes } from "./routes.js";
 import { registerStorageRoutes } from "./storage-routes.js";
+import { startSystemMonitor } from "./system.js";
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? "info" },
   trustProxy: true, // behind Caddy
 });
+setActivityLogger(app.log);
 
 app.setErrorHandler((err, req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: err.issues[0]?.message ?? "Invalid input" });
@@ -41,6 +44,7 @@ await registerStorageRoutes(app);
 for (let attempt = 1; ; attempt++) {
   try {
     await migrate();
+    await migrateActivity();
     break;
   } catch (err) {
     if (attempt >= 30) throw err;
@@ -49,11 +53,15 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 
+await loadHealth();
 const stopMonitor = startMonitor(app.log);
+const stopSystemMonitor = startSystemMonitor(app.log);
 await app.listen({ host: "0.0.0.0", port: config.port });
+await record({ kind: "server.started", message: "Heaven started" });
 
 const shutdown = async () => {
   stopMonitor();
+  stopSystemMonitor();
   await app.close();
   await closeEngines();
   await meta.end();

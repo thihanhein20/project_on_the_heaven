@@ -52,6 +52,16 @@ export const mongoEngine: Engine = {
     await db.dropDatabase();
   },
 
+  async setPassword(name, username, password) {
+    // Connections already logged in stay open until they close; new ones need the new password.
+    await admin.db(name).command({ updateUser: username, pwd: password });
+  },
+
+  async size(name) {
+    const s = await admin.db(name).command({ dbStats: 1 });
+    return { bytes: Number(s.storageSize ?? 0) + Number(s.indexSize ?? 0), items: Number(s.collections ?? 0) };
+  },
+
   async ping(db, password, timeoutMs) {
     const client = probeFor(db, password, timeoutMs);
     await client.connect(); // no-op once connected

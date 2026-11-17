@@ -1,7 +1,8 @@
 import multipart from "@fastify/multipart";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { isAuthenticated, requireAuth } from "./auth.js";
+import { record } from "./activity.js";
+import { isAuthenticated, keyBlocked, recordLoginFailure, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, safeEqual } from "./crypto.js";
 import { type BucketRecord, deleteBucketRecord, getBucket, insertBucket, listBuckets, updateBucket } from "./meta.js";
@@ -53,9 +54,11 @@ type Need = "read-file" | "list" | "write";
 async function authorize(req: FastifyRequest, name: string, need: Need, path?: string): Promise<BucketRecord> {
   const bucket = await getBucket(name);
   if (!bucket) throw new StorageError(404, "Bucket not found");
+  const header = req.headers.authorization;
+  // Same brute-force limit as the login form for anyone guessing keys or the admin password.
+  if (header?.startsWith("Bearer ") && keyBlocked(req.ip)) throw new StorageError(429, "Too many attempts, try again in 15 minutes");
   if (isAuthenticated(req)) return bucket;
 
-  const header = req.headers.authorization;
   if (header?.startsWith("Bearer ") && safeEqual(header.slice(7), decrypt(bucket.keyEnc))) return bucket;
 
   if (need === "read-file") {
@@ -66,6 +69,7 @@ async function authorize(req: FastifyRequest, name: string, need: Need, path?: s
       throw new StorageError(403, "This link has expired or is invalid");
     }
   }
+  if (header?.startsWith("Bearer ")) await recordLoginFailure(req.ip, "storage");
   throw new StorageError(header ? 403 : 401, header ? "Invalid API key for this bucket" : "Missing API key (Authorization: Bearer <bucket key>)");
 }
 
@@ -96,7 +100,7 @@ export async function registerStorageRoutes(app: FastifyInstance) {
       if (await getBucket(body.data.name)) return reply.code(409).send({ error: `Bucket "${body.data.name}" already exists` });
       await createBucketDir(body.data.name);
       const b = await insertBucket(body.data.name, encrypt(newKey()), body.data.public);
-      req.log.info({ bucket: b.name }, "bucket created");
+      await record({ kind: "bucket.created", target: b.name, ip: req.ip, message: `Created ${b.public ? "public" : "private"} bucket ${b.name}` });
       return reply.code(201).send(await bucketView(b, true));
     });
 
@@ -110,8 +114,13 @@ export async function registerStorageRoutes(app: FastifyInstance) {
     api.patch("/api/buckets/:name", async (req, reply) => {
       const { name } = req.params as { name: string };
       const { public: isPublic } = z.object({ public: z.boolean() }).parse(req.body);
+      const before = await getBucket(name);
       const b = await updateBucket(name, { public: isPublic });
       if (!b) return reply.code(404).send({ error: "Bucket not found" });
+      if (before && before.public !== b.public) {
+        await record({ kind: "bucket.visibility", level: b.public ? "warn" : "info", target: name, ip: req.ip,
+          message: b.public ? `Bucket ${name} is now public: anyone with a file's URL can download it` : `Bucket ${name} is now private` });
+      }
       return bucketView(b, true);
     });
 
@@ -119,7 +128,7 @@ export async function registerStorageRoutes(app: FastifyInstance) {
       const { name } = req.params as { name: string };
       const b = await updateBucket(name, { keyEnc: encrypt(newKey()) });
       if (!b) return reply.code(404).send({ error: "Bucket not found" });
-      req.log.info({ bucket: name }, "bucket key rotated");
+      await record({ kind: "bucket.key_rotated", level: "warn", target: name, ip: req.ip, message: `New API key for bucket ${name}: the old key stopped working` });
       return bucketView(b, true);
     });
 
@@ -130,7 +139,7 @@ export async function registerStorageRoutes(app: FastifyInstance) {
       if (confirm !== name) return reply.code(400).send({ error: "Type the bucket name to confirm deletion" });
       await deleteBucketRecord(name);
       await deleteBucketDir(name);
-      req.log.info({ bucket: name }, "bucket deleted");
+      await record({ kind: "bucket.deleted", level: "warn", target: name, ip: req.ip, message: `Deleted bucket ${name} and all its files` });
       return { ok: true };
     });
   });
