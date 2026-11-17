@@ -27,6 +27,7 @@
   --bad-soft: #fdeded;
   --pg: #2a78d6;          /* engine identity (categorical blue) */
   --mongo: #1baf7a;       /* engine identity (categorical aqua) */
+  --redis: #eb6834;       /* engine identity (categorical orange) */
   --code-bg: #f2f4f7;
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
   --shadow-md: 0 4px 12px rgba(16, 24, 40, .08), 0 1px 3px rgba(16, 24, 40, .06);
@@ -46,7 +47,7 @@
     --accent: #3987e5; --accent-hover: #5598e7; --accent-soft: rgba(57, 135, 229, .16); --accent-text: #ffffff;
     --ok-text: #4fc66a; --ok-soft: rgba(12, 163, 12, .16); --warn-text: #f5c451; --warn-soft: rgba(250, 178, 25, .14);
     --bad: #e66767; --bad-text: #f08484; --bad-soft: rgba(230, 103, 103, .14);
-    --pg: #3987e5; --mongo: #199e70; --code-bg: #0f1216;
+    --pg: #3987e5; --mongo: #199e70; --redis: #d95926; --code-bg: #0f1216;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4); --shadow-md: 0 4px 14px rgba(0, 0, 0, .45); --shadow-lg: 0 24px 48px -12px rgba(0, 0, 0, .7);
     color-scheme: dark;
   }
@@ -57,7 +58,7 @@
   --accent: #3987e5; --accent-hover: #5598e7; --accent-soft: rgba(57, 135, 229, .16); --accent-text: #ffffff;
   --ok-text: #4fc66a; --ok-soft: rgba(12, 163, 12, .16); --warn-text: #f5c451; --warn-soft: rgba(250, 178, 25, .14);
   --bad: #e66767; --bad-text: #f08484; --bad-soft: rgba(230, 103, 103, .14);
-  --pg: #3987e5; --mongo: #199e70; --code-bg: #0f1216;
+  --pg: #3987e5; --mongo: #199e70; --redis: #d95926; --code-bg: #0f1216;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4); --shadow-md: 0 4px 14px rgba(0, 0, 0, .45); --shadow-lg: 0 24px 48px -12px rgba(0, 0, 0, .7);
   color-scheme: dark;
 }
@@ -235,6 +236,7 @@ button.block { width: 100%; }
   color: var(--pg); background: color-mix(in srgb, var(--pg) 13%, transparent);
 }
 .engine-mark[data-engine="mongo"] { color: var(--mongo); background: color-mix(in srgb, var(--mongo) 14%, transparent); }
+.engine-mark[data-engine="redis"] { color: var(--redis); background: color-mix(in srgb, var(--redis) 14%, transparent); }
 .engine-mark.bucket { color: var(--warn-text); background: var(--warn-soft); }
 .engine-mark .ic { width: 20px; height: 20px; }
 
@@ -244,6 +246,7 @@ button.block { width: 100%; }
 }
 .badge.engine[data-engine="postgres"] { color: var(--pg); background: color-mix(in srgb, var(--pg) 10%, transparent); border-color: color-mix(in srgb, var(--pg) 30%, transparent); }
 .badge.engine[data-engine="mongo"] { color: var(--mongo); background: color-mix(in srgb, var(--mongo) 10%, transparent); border-color: color-mix(in srgb, var(--mongo) 30%, transparent); }
+.badge.engine[data-engine="redis"] { color: var(--redis); background: color-mix(in srgb, var(--redis) 10%, transparent); border-color: color-mix(in srgb, var(--redis) 30%, transparent); }
 .badge.public { color: var(--warn-text); background: var(--warn-soft); border-color: transparent; }
 .badge.tiny { font-size: 10.5px; padding: 0 6px; }
 
@@ -279,14 +282,14 @@ button.block { width: 100%; }
 dialog { color: var(--text); }
 dialog::backdrop { background: rgba(8, 10, 16, .5); backdrop-filter: blur(2px); }
 dialog.modal {
-  width: min(460px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 16px; padding: 22px 24px 20px;
+  width: min(560px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 16px; padding: 22px 24px 20px;
   background: var(--surface); box-shadow: var(--shadow-lg);
 }
 dialog.modal input:not([type]), dialog.modal input[type="text"] { width: 100%; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .modal-head h2 { font-size: 18px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
-.engine-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.engine-choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .engine-choice label {
   display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border-strong);
   border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s;

@@ -82,7 +82,7 @@
           <header class="page-header">
             <div>
               <h1>Databases</h1>
-              <p class="subtitle">PostgreSQL and MongoDB databases running on your server. Each one has its own user and password.</p>
+              <p class="subtitle">PostgreSQL, MongoDB and Redis databases running on your server. Each one has its own user and password.</p>
             </div>
             <button class="primary" data-open="create-db-dialog"><svg class="ic"><use href="#i-plus"/></svg>New database</button>
           </header>
@@ -153,6 +153,7 @@
                 <div class="conn-row"><code id="d-ext" class="secret"></code><button data-copy="d-ext">Copy</button></div>
                 <label>From the same server <span class="muted">(Docker network <code>heaven_net</code>)</span></label>
                 <div class="conn-row"><code id="d-int" class="secret"></code><button data-copy="d-int">Copy</button></div>
+                <p id="d-conn-note" class="hint" hidden></p>
               </div>
             </section>
 
@@ -282,6 +283,7 @@
       <div class="engine-choice">
         <label><input type="radio" name="engine" value="postgres" checked /><span><b>PostgreSQL</b><small>Tables, SQL, relations</small></span></label>
         <label><input type="radio" name="engine" value="mongo" /><span><b>MongoDB</b><small>Flexible JSON documents</small></span></label>
+        <label><input type="radio" name="engine" value="redis" /><span><b>Redis</b><small>Cache, sessions, queues</small></span></label>
       </div>
       <p id="create-error" class="error" role="alert"></p>
       <div class="modal-actions">

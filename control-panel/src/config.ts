@@ -40,10 +40,19 @@ export const config = {
     tls: process.env.MONGO_TLS === "true",
   },
 
+  redis: {
+    host: process.env.REDIS_HOST ?? "redis",
+    port: int("REDIS_PORT", 6379),
+    user: "heaven_admin",
+    password: required("REDIS_PASSWORD"),
+    tls: process.env.REDIS_TLS === "true", // only needed when the panel runs outside Docker (dev)
+  },
+
   /** Host/IP your apps use to reach this server from the internet (droplet IP or a DNS name). */
   publicHost: process.env.PUBLIC_HOST ?? "localhost",
   publicPostgresPort: int("PUBLIC_POSTGRES_PORT", 5432),
   publicMongoPort: int("PUBLIC_MONGO_PORT", 27017),
+  publicRedisPort: int("PUBLIC_REDIS_PORT", 6380),
 
   storage: {
     /** Where bucket folders live on disk (a Docker volume in production). */

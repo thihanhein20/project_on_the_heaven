@@ -14,7 +14,7 @@ let revealed = false;
 // ---------- helpers ----------
 const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toString());
 const fmtPct = (v) => (v == null ? "–" : `${v >= 99.95 ? 100 : v.toFixed(1)}%`);
-const engineLabel = (e) => (e === "postgres" ? "PostgreSQL" : "MongoDB");
+const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" })[e] ?? e;
 
 function statusOf(lat) {
   if (!lat || lat.lastOk == null) return { cls: "", text: "waiting for first check" };
@@ -230,18 +230,21 @@ function niceMax(v) {
 }
 
 // ---------- list ----------
-async function renderHomeStats(dbs) {
+async function renderHomeStats(dbs, seq) {
   let buckets = [];
   try { buckets = await api("/api/buckets"); } catch { /* storage tile shows 0 */ }
+  if (seq !== refreshSeq) return;
   const up = dbs.filter((d) => d.latency?.lastOk).length;
   const down = dbs.filter((d) => d.latency?.lastOk === false).length;
   const avgs = dbs.map((d) => d.latency?.avgMs).filter((v) => v != null);
   const avg = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null;
-  const pg = dbs.filter((d) => d.engine === "postgres").length;
+  const perEngine = ["postgres", "mongo", "redis"]
+    .map((e) => [e, dbs.filter((d) => d.engine === e).length]).filter(([, n]) => n > 0)
+    .map(([e, n]) => `${n} ${engineLabel(e)}`).join(" · ");
   const bytes = buckets.reduce((n, b) => n + b.usage.bytes, 0);
   const files = buckets.reduce((n, b) => n + b.usage.files, 0);
   const tiles = [
-    ["Databases", `${dbs.length}`, `${pg} PostgreSQL · ${dbs.length - pg} MongoDB`],
+    ["Databases", `${dbs.length}`, perEngine || "None yet"],
     ["Healthy", `${up}<small>/ ${dbs.length}</small>`,
       down ? `<span class="status down">${down} not responding</span>` : dbs.length ? "All responding" : "Nothing to check yet"],
     ["Average latency", avg == null ? "–" : `${fmtMs(avg)}<small>ms</small>`, "Last 24 hours, all databases"],
@@ -251,22 +254,27 @@ async function renderHomeStats(dbs) {
     `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`).join("");
 }
 
+let refreshSeq = 0; // only the newest refresh may draw: a slow, older one must not overwrite it
+
 async function refresh() {
   if ($("tab-databases").hidden) return;
   if (!$("db-page").hidden) {
     if (current && currentSub === "overview") loadDetail(current.id); // keep latency fresh
     return;
   }
+  const seq = ++refreshSeq;
   let dbs;
   try { dbs = await api("/api/databases"); } catch { return; }
+  if (seq !== refreshSeq) return;
   $("empty").hidden = dbs.length > 0;
   $("db-list").hidden = dbs.length === 0;
-  renderHomeStats(dbs);
+  renderHomeStats(dbs, seq);
   $("refresh-note").textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every ${REFRESH_MS / 1000}s`;
 
   const sparks = await Promise.all(
     dbs.map((db) => api(`/api/databases/${db.id}/latency?hours=1`).then((r) => r.points).catch(() => [])),
   );
+  if (seq !== refreshSeq || !$("db-page").hidden) return;
 
   $("db-list").innerHTML = dbs.map((db, i) => {
     const lat = db.latency;
@@ -310,7 +318,11 @@ async function loadDetail(id) {
     $("d-name").textContent = db.name;
     $("d-engine").textContent = engineLabel(db.engine);
     $("d-engine").dataset.engine = db.engine;
-    $("tab-label-tables").textContent = db.engine === "mongo" ? "Collections" : "Tables";
+    $("tab-label-tables").textContent = { mongo: "Collections", redis: "Keys" }[db.engine] ?? "Tables";
+    // Redis keys have no relationships to draw.
+    const diagramTab = document.querySelector('#d-tabs a[data-sub="diagram"]');
+    diagramTab.hidden = db.engine === "redis";
+    if (db.engine === "redis" && currentSub === "diagram") location.hash = `databases/${db.id}/tables`;
     $("d-status").className = `status ${st.cls}`;
     $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
     const ms = (v) => (v == null ? "–" : `${fmtMs(v)}<small>ms</small>`);
@@ -335,6 +347,9 @@ function renderConn() {
   if (!current) return;
   $("d-ext").textContent = mask(current.connection.external);
   $("d-int").textContent = mask(current.connection.internal);
+  const prefix = current.connection.keyPrefix;
+  $("d-conn-note").hidden = !prefix;
+  if (prefix) $("d-conn-note").innerHTML = `Every key must start with <code>${esc(prefix)}</code>, e.g. <code>${esc(prefix)}session:42</code>. Many clients can add it for you (ioredis: <code>keyPrefix</code>).`;
   $("d-reveal").innerHTML = `<svg class="ic"><use href="#i-key"/></svg>${revealed ? "Hide passwords" : "Show passwords"}`;
 }
 
@@ -381,6 +396,8 @@ $("delete-form").addEventListener("submit", async (e) => {
   try {
     await api(`/api/databases/${current.id}`, { method: "DELETE", body: { confirm: $("d-confirm").value } });
     toast(`Deleted ${current.name}`);
+    // Drop its card right away so the list never shows it while the fresh list loads.
+    document.querySelector(`#db-list .card[data-id="${current.id}"]`)?.remove();
     location.hash = "databases";
   } catch (err) { $("d-error").textContent = err.message; }
 });

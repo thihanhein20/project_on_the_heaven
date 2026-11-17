@@ -18,6 +18,7 @@ sed \
   -e "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|" \
   -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand 32)|" \
   -e "s|^MONGO_ROOT_PASSWORD=.*|MONGO_ROOT_PASSWORD=$(rand 32)|" \
+  -e "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$(rand 32)|" \
   -e "s|^PUBLIC_HOST=.*|PUBLIC_HOST=${public_host}|" \
   .env.example > .env
 chmod 600 .env

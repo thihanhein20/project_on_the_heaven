@@ -26,7 +26,7 @@ const createBody = z.object({
     .string()
     .regex(/^[a-z][a-z0-9_]{1,39}$/, "Use 2-40 characters: lowercase letters, digits and _, starting with a letter")
     .refine((n) => !RESERVED.has(n), "That name is reserved"),
-  engine: z.enum(["postgres", "mongo"]),
+  engine: z.enum(["postgres", "mongo", "redis"]),
 });
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -158,8 +158,11 @@ export async function registerRoutes(app: FastifyInstance) {
         return await runQuery(db, query);
       } catch (err) {
         // Errors from the database itself (syntax, missing table, ...) go back to the console as-is.
-        const e = err as Error & { position?: string; hint?: string; detail?: string };
-        return reply.code(400).send({ error: e.message, position: e.position ? Number(e.position) : undefined, hint: e.hint, detail: e.detail });
+        const e = err as Error & { position?: string; hint?: string; detail?: string; partialResults?: unknown[] };
+        return reply.code(400).send({
+          error: e.message, position: e.position ? Number(e.position) : undefined, hint: e.hint, detail: e.detail,
+          results: e.partialResults?.length ? e.partialResults : undefined,
+        });
       }
     });
 

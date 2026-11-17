@@ -5,6 +5,8 @@ export interface ConnectionInfo {
   external: string;
   /** For apps running on the same server inside the Docker network "heaven_net". */
   internal: string;
+  /** Redis only: every key the app uses must start with this. */
+  keyPrefix?: string;
 }
 
 export interface Engine {

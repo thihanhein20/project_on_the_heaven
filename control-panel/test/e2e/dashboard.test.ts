@@ -14,6 +14,7 @@ if (!PASSWORD) throw new Error("Set ADMIN_PASSWORD (e.g. source the stack's .env
 const RUN = Date.now().toString(36);
 const DB = `e2e_pg_${RUN}`;
 const BUCKET = `e2e-files-${RUN}`;
+const REDIS = `e2e_cache_${RUN}`;
 
 let browser: Browser;
 let page: Page;
@@ -52,7 +53,7 @@ after(async () => {
   const headers = { Authorization: `Bearer ${PASSWORD}`, "Content-Type": "application/json" };
   const dbs = await (await fetch(`${BASE}/api/databases`, { headers })).json().catch(() => []);
   for (const d of dbs as { id: string; name: string }[]) {
-    if (d.name === DB) await fetch(`${BASE}/api/databases/${d.id}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: DB }) });
+    if (d.name === DB || d.name === REDIS) await fetch(`${BASE}/api/databases/${d.id}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: d.name }) });
   }
   await fetch(`${BASE}/api/buckets/${BUCKET}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: BUCKET }) }).catch(() => {});
   await browser?.close();
@@ -135,7 +136,38 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.click('#delete-form button[type="submit"]');
     await page.locator(".toast", { hasText: `Deleted ${DB}` }).waitFor();
     await page.locator("#db-home").waitFor();
+    // The card must be gone straight away, and stay gone after the list reloads.
     assert.equal(await page.locator(`#db-list .card:has-text("${DB}")`).count(), 0);
+    await page.waitForFunction(() => document.getElementById("refresh-note")?.textContent?.startsWith("Updated"));
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(`#db-list .card:has-text("${DB}")`).count(), 0);
+  });
+
+  step("Redis: create, use the console, see the key, delete", async () => {
+    await page.goto(`${BASE}/#databases`);
+    await page.click('#db-home .page-header [data-open="create-db-dialog"]');
+    await page.fill("#db-name", REDIS);
+    await page.check('input[name="engine"][value="redis"]');
+    await page.click('#create-form button[type="submit"]');
+    await page.locator("#d-name", { hasText: REDIS }).waitFor();
+    assert.equal(await page.textContent("#d-engine"), "Redis");
+    assert.match((await page.textContent("#d-conn-note")) ?? "", new RegExp(`${REDIS}:`));
+    assert.equal(await page.locator('#d-tabs a[data-sub="diagram"]').isHidden(), true);
+    assert.equal(await page.textContent("#tab-label-tables"), "Keys");
+
+    await page.click('#d-tabs a[data-sub="query"]');
+    await page.fill("#q-input", `SET ${REDIS}:greeting "hello heaven"\nGET ${REDIS}:greeting`);
+    await page.click("#q-run");
+    await page.locator("#q-results pre.doc", { hasText: "hello heaven" }).waitFor();
+
+    await page.click('#d-tabs a[data-sub="tables"]');
+    await page.locator(`.t-item[data-key="${REDIS}:greeting"]`).waitFor();
+    await page.locator("#t-preview pre.doc", { hasText: "hello heaven" }).waitFor();
+
+    await page.click('#d-tabs a[data-sub="overview"]');
+    await page.fill("#d-confirm", REDIS);
+    await page.click('#delete-form button[type="submit"]');
+    await page.locator(".toast", { hasText: `Deleted ${REDIS}` }).waitFor();
   });
 
   step("storage: create a bucket, upload a file, delete the bucket", async () => {
