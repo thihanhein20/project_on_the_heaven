@@ -125,7 +125,7 @@
         </div>
         <button id="me-button" class="me-chip" title="Your account" aria-label="Your account">
           <span class="avatar" id="me-avatar"></span>
-          <span class="me-text"><b id="me-name"></b><small id="me-role"></small></span>
+          <span class="me-text"><b id="me-name"></b><small id="me-role"></small><span id="me-2fa" class="me-2fa" hidden>Turn on 2FA</span></span>
         </button>
         <button id="logout" class="ghost nav-button"><svg class="ic"><use href="#i-logout"/></svg><span>Log out</span></button>
       </div>
@@ -444,11 +444,12 @@
       <label class="field-label" for="u-role">Role</label>
       <select id="u-role" required></select>
       <p class="hint" id="u-role-hint"></p>
+      <button type="button" id="u-open-profile" class="small-btn self-link" hidden><svg class="ic"><use href="#i-shield"/></svg>Your password &amp; two-factor login</button>
       <div id="u-existing" hidden>
-        <label class="check toggle-row"><input type="checkbox" id="u-active" />
+        <label class="check toggle-row" id="u-active-row"><input type="checkbox" id="u-active" />
           <span><b>Can log in</b><small>Turn off to lock this account out without deleting it.</small></span></label>
         <p class="hint" id="u-status"></p>
-        <div class="row-buttons">
+        <div class="row-buttons" id="u-actions">
           <button type="button" id="u-reset-pw" class="ghost small-btn">Reset password</button>
           <button type="button" id="u-reset-2fa" class="ghost small-btn">Turn off 2FA (lost phone)</button>
           <button type="button" id="u-delete" class="ghost small-btn danger-text">Delete account</button>

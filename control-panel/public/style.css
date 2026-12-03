@@ -678,7 +678,12 @@ pre.caret { margin: 8px 0 0; font-family: var(--mono); font-size: 12.5px; color:
 .idle-warning button { flex: none; }
 
 dialog.modal.wide { width: min(760px, calc(100vw - 32px)); }
-#u-role, #user-form input { width: 100%; }
+#u-role, #user-form input:not([type="checkbox"]) { width: 100%; }
+.self-link { margin-top: 10px; }
+.me-2fa {
+  display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  color: var(--warn-text); background: var(--warn-soft);
+}
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .two-col input { width: 100%; }
 .perm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

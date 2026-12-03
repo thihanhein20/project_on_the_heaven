@@ -192,6 +192,8 @@ function renderChip() {
   $("me-avatar").textContent = initials(u.name, u.email);
   $("me-name").textContent = u.name;
   $("me-role").textContent = u.role.name;
+  // A reminder until two-factor login is on (not for the server key, which has no profile).
+  $("me-2fa").hidden = u.totpEnabled || u.kind !== "user";
 }
 
 async function refreshMe() {
@@ -238,9 +240,10 @@ function render2fa() {
   });
 }
 
-function openProfile() {
+export function openProfile() {
   const u = currentUser();
   if (!u) return;
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   $("p-avatar").textContent = initials(u.name, u.email);
   $("p-email").textContent = u.email;
   $("p-role").textContent = u.role.name;
