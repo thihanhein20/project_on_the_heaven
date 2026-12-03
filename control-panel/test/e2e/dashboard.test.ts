@@ -15,6 +15,9 @@ const RUN = Date.now().toString(36);
 const DB = `e2e_pg_${RUN}`;
 const BUCKET = `e2e-files-${RUN}`;
 const REDIS = `e2e_cache_${RUN}`;
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@heaven.local";
+const ROLE = `E2E role ${RUN}`;
+const MEMBER = `member-${RUN}@example.com`;
 
 let browser: Browser;
 let page: Page;
@@ -56,15 +59,22 @@ after(async () => {
     if (d.name === DB || d.name === REDIS) await fetch(`${BASE}/api/databases/${d.id}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: d.name }) });
   }
   await fetch(`${BASE}/api/buckets/${BUCKET}`, { method: "DELETE", headers, body: JSON.stringify({ confirm: BUCKET }) }).catch(() => {});
+  const auth = { Authorization: headers.Authorization }; // no body, so no JSON content type
+  const team = await (await fetch(`${BASE}/api/team`, { headers: auth })).json().catch(() => null);
+  const member = team?.users?.find((u: { email: string }) => u.email === MEMBER);
+  if (member) assert.equal((await fetch(`${BASE}/api/users/${member.id}`, { method: "DELETE", headers: auth })).status, 200);
+  const role = team?.roles?.find((r: { name: string }) => r.name === ROLE);
+  if (role) assert.equal((await fetch(`${BASE}/api/roles/${role.id}`, { method: "DELETE", headers: auth })).status, 200);
   await browser?.close();
 });
 
 describe("dashboard", () => {
   step("wrong password shows an error", async () => {
     await page.goto(`${BASE}/`);
+    await page.fill("#email", ADMIN_EMAIL);
     await page.fill("#password", "not-the-password");
     await page.press("#password", "Enter");
-    await page.locator("#login-error", { hasText: "Wrong password" }).waitFor();
+    await page.locator("#login-error", { hasText: "Wrong email or password" }).waitFor();
   });
 
   step("log in", async () => {
@@ -126,6 +136,85 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.locator("#d-name").waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
     await page.click('[data-theme-choice="system"]');
+  });
+
+  step("rotate the password from the connection panel", async () => {
+    await page.click('#d-tabs a[data-sub="overview"]');
+    const before = await page.evaluate(async (id) => (await (await fetch(`/api/databases/${id}`)).json()).connection.external, await page.evaluate(() => location.hash.split("/")[1]));
+    await page.click("#d-rotate");
+    await page.locator("#rotate-dialog[open]").waitFor();
+    assert.equal(await page.textContent("#r-name"), DB);
+    await page.click('#rotate-form button[type="submit"]');
+    await page.locator(".toast", { hasText: `New password for ${DB}` }).waitFor();
+    const shown = (await page.textContent("#d-ext")) ?? "";
+    assert.doesNotMatch(shown, /••••/); // the new connection string is shown in full, ready to copy
+    assert.notEqual(shown, before);
+  });
+
+  step("server page: disk, memory and the size of each database", async () => {
+    await page.click('.tabs a[href="#server"]');
+    await page.locator("#sv-stats .stat .meter").first().waitFor();
+    await page.click("#sv-refresh");
+    await page.locator(".usage-row", { hasText: DB }).waitFor();
+    assert.match((await page.textContent(`.usage-row:has-text("${DB}") .u-size`)) ?? "", /\d+(\.\d)? (KB|MB)/);
+    assert.match((await page.textContent("#sv-stats")) ?? "", /Disk[\s\S]*Memory[\s\S]*Redis memory[\s\S]*Last backup/);
+  });
+
+  step("activity page lists what just happened, and filters problems", async () => {
+    await page.click('.tabs a[href="#activity"]');
+    await page.locator(`.act[data-kind="database.created"]`, { hasText: DB }).waitFor();
+    await page.locator(`.act[data-kind="database.password_rotated"]`, { hasText: DB }).waitFor();
+    await page.locator(`.act[data-kind="auth.login_failed"]`).first().waitFor(); // the wrong password at the start
+    await page.click('#ac-filter [data-filter="problems"]');
+    await page.waitForFunction(() => !document.querySelector('.act[data-level="info"]'));
+    assert.ok((await page.locator(".act").count()) > 0);
+    await page.click('#ac-filter [data-filter="all"]');
+    await page.goto(`${BASE}/#databases`);
+  });
+
+  step("team: a new account with a limited role sees only its database", async () => {
+    await page.click('.tabs a[href="#team"]');
+    await page.locator(".tm-row").first().waitFor();
+    await page.click("#tm-new-role");
+    await page.fill("#ro-name", ROLE);
+    await page.check('input[name="ro-scope"][value="some"]');
+    await page.locator(`#ro-resources label:has-text("${DB}") input`).check();
+    await page.click("#ro-save");
+    await page.locator(".role-card", { hasText: ROLE }).waitFor();
+
+    await page.click("#tm-new-user");
+    await page.fill("#u-name", "E2E Member");
+    await page.fill("#u-email", MEMBER);
+    await page.selectOption("#u-role", { label: ROLE });
+    await page.click("#u-save");
+    await page.locator("#u-secret:not([hidden])").waitFor();
+    const temp = (await page.textContent("#u-secret-value"))!;
+    await page.click("#user-dialog [data-close]");
+    await page.locator(".tm-row", { hasText: MEMBER }).waitFor();
+
+    // The new person, in their own browser: choose a password, then see only that database.
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+    const p2 = await ctx.newPage();
+    p2.on("pageerror", (e) => pageErrors.push(e.message));
+    try {
+      await p2.goto(`${BASE}/`);
+      await p2.fill("#email", MEMBER);
+      await p2.fill("#password", temp);
+      await p2.press("#password", "Enter");
+      await p2.locator("#gate-password:not([hidden])").waitFor();
+      await p2.fill("#gp-current", temp);
+      await p2.fill("#gp-next", "member-password-123");
+      await p2.fill("#gp-confirm", "member-password-123");
+      await p2.click('#gate-password button[type="submit"]');
+      await p2.locator("#db-list .card").first().waitFor();
+      assert.deepEqual(await p2.locator("#db-list .card .card-name").allTextContents(), [DB]);
+      assert.equal(await p2.locator('.tabs a[href="#team"]').isVisible(), false);
+      assert.equal(await p2.locator('#db-home .page-header [data-open="create-db-dialog"]').isVisible(), false);
+      assert.equal(await p2.locator("#me-name").textContent(), "E2E Member");
+    } finally {
+      await ctx.close();
+    }
+    await page.goto(`${BASE}/#databases`);
   });
 
   step("delete the database from the danger zone", async () => {

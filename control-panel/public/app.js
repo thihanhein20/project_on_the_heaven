@@ -1,6 +1,9 @@
-import { $, api, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onUnauthorized, setTheme, toast } from "./common.js";
+import { enter, initAccount, showGate, showLogin } from "./account.js";
+import { $, api, can, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onGate, onUnauthorized, setTheme, toast } from "./common.js";
+import { initTeam, showTeam } from "./team.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
+import { ago, autoRefreshActivity, initServer, refreshBanner, showActivity, showServer } from "./server.js";
 
 const SLOW_MS = 100;
 const REFRESH_MS = 15000;
@@ -23,42 +26,49 @@ function statusOf(lat) {
   return { cls: "up", text: "up" };
 }
 
-function ago(date) {
-  if (!date) return "never";
-  const s = Math.round((Date.now() - new Date(date).getTime()) / 1000);
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  return `${Math.round(s / 3600)}h ago`;
+function sizeText(size, engine) {
+  if (!size || size.bytes == null) return null;
+  const unit = { postgres: "table", mongo: "collection", redis: "key" }[engine];
+  const items = size.items == null ? "" : `${size.approximate ? "over " : ""}${size.items.toLocaleString()} ${unit}${size.items === 1 ? "" : "s"}`;
+  return { bytes: fmtBytes(size.bytes), items };
 }
 
 // ---------- views ----------
-function showLogin() {
-  clearInterval(refreshTimer);
-  $("app-view").hidden = true;
-  $("login-view").hidden = false;
-  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-  $("password").focus();
-}
-
 function showApp() {
-  $("login-view").hidden = true;
-  $("app-view").hidden = false;
   route();
   clearInterval(refreshTimer);
   refreshTimer = setInterval(refresh, REFRESH_MS);
 }
 
+function stopRefresh() {
+  clearInterval(refreshTimer);
+}
+
 // Everything lives in the URL hash:
-//   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>
+//   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>,
+//   #server, #activity, #team
+const TABS = ["databases", "storage", "server", "activity", "team"];
+const TAB_PERM = { databases: "databases.view", storage: "buckets.view", server: "server.view", activity: "activity.view", team: "users.manage" };
+
 function route() {
-  const [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
-  const storage = tab === "storage";
-  $("tab-databases").hidden = storage;
-  $("tab-storage").hidden = !storage;
+  let [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
+  if (!TABS.includes(tab)) tab = "databases";
+  // Pages the role can't see fall back to the first one it can.
+  if (!can(TAB_PERM[tab])) {
+    tab = TABS.find((t) => can(TAB_PERM[t])) ?? "none";
+    rest = [];
+  }
+  for (const t of TABS) $(`tab-${t}`).hidden = t !== tab;
+  $("tab-none").hidden = tab !== "none";
   document.querySelectorAll(".tabs a").forEach((a) =>
-    a.setAttribute("aria-current", a.getAttribute("href") === `#${storage ? "storage" : "databases"}` ? "page" : "false"),
+    a.setAttribute("aria-current", a.getAttribute("href") === `#${tab}` ? "page" : "false"),
   );
-  if (storage) return showStorage(rest.map(decodeURIComponent));
+  if (can("server.view")) refreshBanner(); else $("sys-banner").hidden = true;
+  if (tab === "storage") return showStorage(rest.map(decodeURIComponent));
+  if (tab === "server") return showServer();
+  if (tab === "activity") return showActivity();
+  if (tab === "team") return showTeam();
+  if (tab === "none") return;
   if (rest[0]) return showDbPage(rest[0], rest[1] || "overview");
   showHome();
 }
@@ -100,7 +110,10 @@ async function showDbPage(id, sub) {
 window.addEventListener("hashchange", () => {
   if (!$("app-view").hidden) route();
 });
-onUnauthorized(() => showLogin());
+onUnauthorized(() => { stopRefresh(); showLogin(); });
+onGate((gate) => { stopRefresh(); showGate(gate); });
+initAccount({ entered: showApp });
+initTeam();
 initDialogs();
 setTheme(currentTheme());
 document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
@@ -108,6 +121,7 @@ document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListen
 document.addEventListener("themechange", () => { if (current && currentSub === "overview") loadChart(); });
 initStorage();
 initExplorer();
+initServer();
 
 // ---------- sparkline / chart ----------
 function sparkline(points) {
@@ -257,6 +271,10 @@ async function renderHomeStats(dbs, seq) {
 let refreshSeq = 0; // only the newest refresh may draw: a slow, older one must not overwrite it
 
 async function refresh() {
+  if (can("server.view")) refreshBanner();
+  if (!$("tab-team").hidden) return showTeam(true);
+  if (!$("tab-server").hidden) return showServer();
+  if (!$("tab-activity").hidden) return autoRefreshActivity();
   if ($("tab-databases").hidden) return;
   if (!$("db-page").hidden) {
     if (current && currentSub === "overview") loadDetail(current.id); // keep latency fresh
@@ -282,7 +300,7 @@ async function refresh() {
     return `<button class="card" data-id="${db.id}">
       <div class="card-top">
         <span class="engine-mark" data-engine="${db.engine}"><svg class="ic"><use href="#i-db"/></svg></span>
-        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}</span></span>
+        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}${sizeText(db.size, db.engine) ? ` · ${sizeText(db.size, db.engine).bytes}` : ""}</span></span>
         <span class="status ${st.cls}">${st.cls ? st.text : "pending"}</span>
       </div>
       <div class="card-metric">
@@ -326,11 +344,13 @@ async function loadDetail(id) {
     $("d-status").className = `status ${st.cls}`;
     $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
     const ms = (v) => (v == null ? "–" : `${fmtMs(v)}<small>ms</small>`);
+    const size = sizeText(db.size, db.engine);
     $("d-stats").innerHTML = [
       ["Latest check", lat?.lastOk ? ms(lat.lastLatencyMs) : "–", ago(lat?.lastCheckedAt)],
       ["Average", ms(lat?.avgMs), "Last 24 hours"],
       ["95th percentile", ms(lat?.p95Ms), "95% of checks were faster"],
       ["Uptime", fmtPct(lat?.uptimePct), `${(lat?.checks ?? 0).toLocaleString()} checks in 24 hours`],
+      ["Size", size?.bytes ?? "–", size ? `${size.items}${db.engine === "redis" ? " · in memory" : ""}` : "Measured every 5 minutes"],
     ].map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
     renderConn();
     $("d-failures").innerHTML = db.recentFailures.length
@@ -351,6 +371,8 @@ function renderConn() {
   $("d-conn-note").hidden = !prefix;
   if (prefix) $("d-conn-note").innerHTML = `Every key must start with <code>${esc(prefix)}</code>, e.g. <code>${esc(prefix)}session:42</code>. Many clients can add it for you (ioredis: <code>keyPrefix</code>).`;
   $("d-reveal").innerHTML = `<svg class="ic"><use href="#i-key"/></svg>${revealed ? "Hide passwords" : "Show passwords"}`;
+  // Roles without "see passwords" get connection strings with the password left out.
+  $("d-reveal").hidden = !!current.connection.passwordHidden;
 }
 
 async function loadChart() {
@@ -402,6 +424,37 @@ $("delete-form").addEventListener("submit", async (e) => {
   } catch (err) { $("d-error").textContent = err.message; }
 });
 
+// ---------- rotate password ----------
+$("d-rotate").addEventListener("click", () => {
+  if (!current) return;
+  $("r-user").textContent = current.username;
+  $("r-name").textContent = current.name;
+  $("rotate-error").textContent = "";
+  $("r-note").textContent = current.engine === "mongo"
+    ? "Apps that are connected right now stay connected until they reconnect; new connections need the new password."
+    : "Apps that are connected right now are disconnected and must reconnect with the new password.";
+});
+
+$("rotate-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  const btn = e.submitter;
+  btn.disabled = true;
+  $("rotate-error").textContent = "";
+  try {
+    const db = await api(`/api/databases/${current.id}/rotate-password`, { method: "POST" });
+    current = { ...current, connection: db.connection };
+    revealed = true;
+    renderConn();
+    $("rotate-dialog").close();
+    toast(`New password for ${db.name}. Update your apps.`);
+  } catch (err) {
+    $("rotate-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // ---------- create ----------
 $("create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -421,22 +474,5 @@ $("create-form").addEventListener("submit", async (e) => {
   }
 });
 
-// ---------- auth ----------
-$("login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("login-error").textContent = "";
-  try {
-    await api("/api/login", { method: "POST", body: { password: $("password").value } });
-    $("password").value = "";
-    showApp();
-  } catch (err) {
-    $("login-error").textContent = err.message;
-  }
-});
-
-$("logout").addEventListener("click", async () => {
-  await api("/api/logout", { method: "POST" }).catch(() => {});
-  showLogin();
-});
-
-api("/api/session").then((s) => (s.loggedIn ? showApp() : showLogin())).catch(showLogin);
+// ---------- start ----------
+enter().catch(showLogin);

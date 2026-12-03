@@ -63,6 +63,14 @@ export async function userClient(db: DatabaseRecord, password: string, timeoutMs
 }
 
 const probes = new Map<string, Client>();
+const SIZE_KEY_LIMIT = 50_000;
+
+/** Memory used by all of Redis, and the REDIS_MAXMEMORY limit (0 = none). */
+export async function redisMemory(): Promise<{ usedBytes: number; maxBytes: number }> {
+  const info = String(await (await admin()).sendCommand(["INFO", "memory"]));
+  const field = (k: string) => Number(new RegExp(`^${k}:(\\d+)`, "m").exec(info)?.[1] ?? 0);
+  return { usedBytes: field("used_memory"), maxBytes: field("maxmemory") };
+}
 
 export const redisEngine: Engine = {
   async create(name, username, password) {
@@ -83,6 +91,27 @@ export const redisEngine: Engine = {
     await a.sendCommand(["ACL", "DELUSER", username]);
     await a.sendCommand(["ACL", "SAVE"]);
     await a.sendCommand(["CLIENT", "KILL", "USER", username]).catch(() => {});
+  },
+
+  async setPassword(_name, username, password) {
+    const a = await admin();
+    await a.sendCommand(["ACL", "SETUSER", username, "resetpass", `>${password}`]);
+    await a.sendCommand(["ACL", "SAVE"]);
+    await a.sendCommand(["CLIENT", "KILL", "USER", username]).catch(() => {});
+  },
+
+  async size(name) {
+    // Redis has no per-app size, so add up the memory of the app's keys (up to SIZE_KEY_LIMIT of them).
+    const a = await admin();
+    let cursor = "0", keys = 0, bytes = 0;
+    do {
+      const [next, batch] = (await a.sendCommand(["SCAN", cursor, "MATCH", `${keyPrefix(name)}*`, "COUNT", "1000"])) as [string, string[]];
+      const sizes = await Promise.all(batch.map((k) => a.sendCommand(["MEMORY", "USAGE", k]) as Promise<number | null>));
+      bytes += sizes.reduce<number>((n, v) => n + Number(v ?? 0), 0);
+      keys += batch.length;
+      cursor = next;
+    } while (cursor !== "0" && keys < SIZE_KEY_LIMIT);
+    return { bytes, items: keys, approximate: cursor !== "0" };
   },
 
   async ping(db, password, timeoutMs) {

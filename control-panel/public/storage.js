@@ -1,5 +1,5 @@
 // Storage tab: buckets list, Drive-style file browser, bucket settings.
-import { $, api, copyWithFeedback, esc, fmtBytes, toast } from "./common.js";
+import { $, api, applyPerms, can, copyWithFeedback, esc, fmtBytes, toast } from "./common.js";
 
 let bucket = null; // bucket open in the browser
 let folder = ""; // current folder path inside it ("" = root)
@@ -119,8 +119,8 @@ function renderFiles({ folders, files }) {
       <a class="fname" href="#storage/${encodeURIComponent(bucket)}/${enc(f.path)}">${esc(f.name)}</a>
       <span class="muted">—</span><span class="muted">—</span>
       <span class="actions">
-        <button data-act="rename">Rename</button>
-        <button data-act="delete" class="danger-text">Delete</button>
+        <button data-act="rename" data-perm="buckets.write">Rename</button>
+        <button data-act="delete" class="danger-text" data-perm="buckets.write">Delete</button>
       </span>
     </div>`);
   const fileRows = files.map((f) => `
@@ -133,11 +133,12 @@ function renderFiles({ folders, files }) {
         <a class="button" href="${fileUrl(f.path)}?download=1">Download</a>
         <button data-act="copy-path" title="The value to save in your database">Copy path</button>
         <button data-act="copy-link">${info?.public ? "Copy URL" : "Copy 1h link"}</button>
-        <button data-act="rename">Rename</button>
-        <button data-act="delete" class="danger-text">Delete</button>
+        <button data-act="rename" data-perm="buckets.write">Rename</button>
+        <button data-act="delete" class="danger-text" data-perm="buckets.write">Delete</button>
       </span>
     </div>`);
   $("file-list").innerHTML = folderRows.concat(fileRows).join("");
+  applyPerms($("file-list"));
   $("folder-empty").hidden = folders.length + files.length > 0;
 }
 
@@ -244,7 +245,7 @@ $("file-input").addEventListener("change", (e) => {
 
 const zone = $("dropzone");
 zone.addEventListener("dragover", (e) => {
-  if (!e.dataTransfer?.types.includes("Files")) return;
+  if (!e.dataTransfer?.types.includes("Files") || !can("buckets.write")) return;
   e.preventDefault();
   zone.classList.add("dragging");
 });
@@ -254,7 +255,7 @@ zone.addEventListener("dragleave", (e) => {
 zone.addEventListener("drop", (e) => {
   e.preventDefault();
   zone.classList.remove("dragging");
-  uploadAll(e.dataTransfer.files);
+  if (can("buckets.write")) uploadAll(e.dataTransfer.files);
 });
 
 // ---------- settings ----------

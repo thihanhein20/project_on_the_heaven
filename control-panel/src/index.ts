@@ -4,17 +4,23 @@ import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError } from "zod";
+import { ensureFirstSuperAdmin, migrateAccounts } from "./accounts.js";
+import { migrateActivity, record, setActivityLogger } from "./activity.js";
+import { registerAuthRoutes } from "./auth-routes.js";
 import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
 import { meta, migrate } from "./meta.js";
-import { startMonitor } from "./monitor.js";
+import { loadHealth, startMonitor } from "./monitor.js";
 import { registerRoutes } from "./routes.js";
 import { registerStorageRoutes } from "./storage-routes.js";
+import { startSystemMonitor } from "./system.js";
+import { registerTeamRoutes } from "./team-routes.js";
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? "info" },
   trustProxy: true, // behind Caddy
 });
+setActivityLogger(app.log);
 
 app.setErrorHandler((err, req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: err.issues[0]?.message ?? "Invalid input" });
@@ -34,13 +40,22 @@ await app.register(cookie);
 await app.register(fastifyStatic, {
   root: join(dirname(fileURLToPath(import.meta.url)), "..", "public"),
 });
+await registerAuthRoutes(app);
 await registerRoutes(app);
 await registerStorageRoutes(app);
+await registerTeamRoutes(app);
 
 // Postgres may still be starting when the container comes up.
 for (let attempt = 1; ; attempt++) {
   try {
     await migrate();
+    await migrateActivity();
+    await migrateAccounts();
+    const first = await ensureFirstSuperAdmin();
+    if (first) {
+      await record({ kind: "account.created", level: "warn", target: first,
+        message: `Created the first super admin account, ${first} (password: ADMIN_PASSWORD from .env)` });
+    }
     break;
   } catch (err) {
     if (attempt >= 30) throw err;
@@ -49,11 +64,15 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 
+await loadHealth();
 const stopMonitor = startMonitor(app.log);
+const stopSystemMonitor = startSystemMonitor(app.log);
 await app.listen({ host: "0.0.0.0", port: config.port });
+await record({ kind: "server.started", message: "Heaven started" });
 
 const shutdown = async () => {
   stopMonitor();
+  stopSystemMonitor();
   await app.close();
   await closeEngines();
   await meta.end();

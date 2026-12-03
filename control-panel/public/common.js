@@ -6,18 +6,47 @@ export function onUnauthorized(fn) {
   unauthorizedHandler = fn;
 }
 
+let gateHandler = () => {};
+/** Called when the server says the account must change its password or set up 2FA first. */
+export function onGate(fn) {
+  gateHandler = fn;
+}
+
+// ---------- the logged-in account and what its role allows ----------
+let me = null;
+export function setMe(user) {
+  me = user;
+  applyPerms();
+}
+export const currentUser = () => me;
+export const can = (perm) => !!me && me.permissions.includes(perm);
+
+/** Elements with data-perm="databases.create" (etc.) are hidden for roles without that permission. */
+export function applyPerms(root = document) {
+  root.querySelectorAll("[data-perm]").forEach((el) => el.classList.toggle("no-perm", !can(el.dataset.perm)));
+}
+
 export async function api(path, options = {}) {
   const res = await fetch(path, {
     ...options,
     headers: options.body ? { "Content-Type": "application/json" } : {},
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
-  if (res.status === 401 && path !== "/api/login") {
+  if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/me/")) {
     unauthorizedHandler();
     throw new Error("Not logged in");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (res.status === 403 && data.gate) {
+    gateHandler(data.gate);
+    throw new Error(data.error);
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 

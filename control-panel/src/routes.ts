@@ -1,6 +1,8 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { checkPassword, isAuthenticated, issueSession, loginBlocked, noteLoginFailure, requireAuth, SESSION_COOKIE } from "./auth.js";
+import { can, canBucket, canDatabase, grantToRole, isSuperAdmin, type Permission } from "./accounts.js";
+import { lastActivity, listActivity, record } from "./activity.js";
+import { actorOf, forbidden, need, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
 import { getSchema, runQuery } from "./explorer.js";
@@ -13,11 +15,21 @@ import {
   insertDatabase,
   latencySeries,
   latencySummaries,
+  listBuckets,
   listDatabases,
   meta,
   recentFailures,
 } from "./meta.js";
-import { checkDatabase } from "./monitor.js";
+import { checkDatabase, forgetHealth } from "./monitor.js";
+import { cachedSnapshot, getSnapshot } from "./system.js";
+
+const engineLabel = { postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" } as const;
+
+/** Size from the last measurement (every few minutes), or null before the first one. */
+function sizeOf(id: string) {
+  const e = cachedSnapshot()?.databases.find((d) => d.id === id);
+  return e ? { bytes: e.bytes, items: e.items ?? null, approximate: e.approximate ?? false } : null;
+}
 
 const RESERVED = new Set(["postgres", "heaven", "template0", "template1", "admin", "local", "config", "public"]);
 
@@ -32,7 +44,32 @@ const createBody = z.object({
 const idParams = z.object({ id: z.string().uuid() });
 
 function publicView(db: DatabaseRecord) {
-  return { id: db.id, name: db.name, engine: db.engine, username: db.username, createdAt: db.createdAt };
+  return { id: db.id, name: db.name, engine: db.engine, username: db.username, createdAt: db.createdAt, size: sizeOf(db.id) };
+}
+
+/** Connection strings, with the password left out for roles that may not see it. */
+function connectionFor(req: FastifyRequest, db: DatabaseRecord, password: string) {
+  const show = canDatabase(req.principal!, "databases.credentials", db.id);
+  return { ...engines[db.engine].connectionInfo(db, show ? password : "********"), passwordHidden: !show };
+}
+
+/**
+ * Loads the database in the URL if the caller may use it for `perm`.
+ * Databases outside the caller's role are "Not found", as if they didn't exist.
+ */
+async function loadDb(req: FastifyRequest, reply: FastifyReply, perm: Permission): Promise<DatabaseRecord | null> {
+  const { id } = idParams.parse(req.params);
+  const db = await getDatabase(id);
+  const p = req.principal!;
+  if (!db || !canDatabase(p, "databases.view", id)) {
+    await reply.code(404).send({ error: "Not found" });
+    return null;
+  }
+  if (!canDatabase(p, perm, id)) {
+    await forbidden(reply);
+    return null;
+  }
+  return db;
 }
 
 export async function registerRoutes(app: FastifyInstance) {
@@ -45,40 +82,23 @@ export async function registerRoutes(app: FastifyInstance) {
     }
   });
 
-  // ---- auth ----
-  app.post("/api/login", async (req, reply) => {
-    const ip = req.ip;
-    if (loginBlocked(ip)) return reply.code(429).send({ error: "Too many attempts, try again in 15 minutes" });
-    const { password } = z.object({ password: z.string() }).parse(req.body);
-    if (!checkPassword(password)) {
-      noteLoginFailure(ip);
-      req.log.warn({ ip }, "failed login");
-      return reply.code(401).send({ error: "Wrong password" });
-    }
-    issueSession(reply);
-    return { ok: true };
-  });
-
-  app.post("/api/logout", async (_req, reply) => {
-    reply.clearCookie(SESSION_COOKIE, { path: "/" });
-    return { ok: true };
-  });
-
-  app.get("/api/session", async (req) => ({ loggedIn: isAuthenticated(req) }));
-
   // ---- everything below requires login ----
   app.register(async (api) => {
     api.addHook("preHandler", requireAuth);
 
-    api.get("/api/databases", async () => {
+    api.get("/api/databases", { preHandler: need("databases.view") }, async (req) => {
+      const p = req.principal!;
       const [dbs, summaries] = await Promise.all([listDatabases(), latencySummaries()]);
-      return dbs.map((db) => ({ ...publicView(db), latency: summaries.get(db.id) ?? null }));
+      return dbs
+        .filter((db) => canDatabase(p, "databases.view", db.id))
+        .map((db) => ({ ...publicView(db), latency: summaries.get(db.id) ?? null }));
     });
 
-    api.post("/api/databases", async (req, reply) => {
+    api.post("/api/databases", { preHandler: need("databases.create") }, async (req, reply) => {
       const parsed = createBody.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? "Invalid input" });
       const { name, engine } = parsed.data;
+      const actor = actorOf(req);
 
       if (await findDatabase(engine, name)) return reply.code(409).send({ error: `A ${engine} database named "${name}" already exists` });
 
@@ -87,7 +107,8 @@ export async function registerRoutes(app: FastifyInstance) {
       try {
         await engines[engine].create(name, username, password);
       } catch (err) {
-        req.log.error({ err, name, engine }, "create failed");
+        await record({ kind: "database.create_failed", level: "error", target: name, ip: req.ip, actor,
+          message: `Could not create ${engineLabel[engine]} database ${name}: ${(err as Error).message}`, details: { engine } });
         return reply.code(500).send({ error: `Could not create database: ${(err as Error).message}` });
       }
 
@@ -98,50 +119,81 @@ export async function registerRoutes(app: FastifyInstance) {
         await engines[engine].drop(name, username).catch(() => {}); // don't leave an orphan behind
         throw err;
       }
-      req.log.info({ name, engine }, "database created");
+      // Someone whose role covers only some databases can still see the one they just made.
+      const p = req.principal!;
+      if (!p.scopeAll && p.role.id) {
+        await grantToRole(p.role.id, "database", db.id);
+        p.databases.add(db.id);
+      }
+      await record({ kind: "database.created", target: name, ip: req.ip, actor, message: `Created ${engineLabel[engine]} database ${name}`, details: { engine } });
       void checkDatabase(db).catch(() => {}); // first latency sample right away
-      return reply.code(201).send({ ...publicView(db), connection: engines[engine].connectionInfo(db, password) });
+      return reply.code(201).send({ ...publicView(db), connection: connectionFor(req, db, password) });
     });
 
     api.get("/api/databases/:id", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
-      const db = await getDatabase(id);
-      if (!db) return reply.code(404).send({ error: "Not found" });
-      const [summaries, failures] = await Promise.all([latencySummaries(), recentFailures(id)]);
+      const db = await loadDb(req, reply, "databases.view");
+      if (!db) return;
+      const [summaries, failures] = await Promise.all([latencySummaries(), recentFailures(db.id)]);
       return {
         ...publicView(db),
-        connection: engines[db.engine].connectionInfo(db, decrypt(db.passwordEnc)),
-        latency: summaries.get(id) ?? null,
+        connection: connectionFor(req, db, decrypt(db.passwordEnc)),
+        latency: summaries.get(db.id) ?? null,
         recentFailures: failures,
       };
     });
 
     api.delete("/api/databases/:id", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
+      const db = await loadDb(req, reply, "databases.delete");
+      if (!db) return;
       const { confirm } = z.object({ confirm: z.string() }).parse(req.body ?? {});
-      const db = await getDatabase(id);
-      if (!db) return reply.code(404).send({ error: "Not found" });
       if (confirm !== db.name) return reply.code(400).send({ error: "Type the database name to confirm deletion" });
 
       await engines[db.engine].forget(db.id);
       await engines[db.engine].drop(db.name, db.username);
       await deleteDatabase(db.id);
-      req.log.info({ name: db.name, engine: db.engine }, "database deleted");
+      forgetHealth(db.id);
+      await record({ kind: "database.deleted", level: "warn", target: db.name, ip: req.ip, actor: actorOf(req),
+        message: `Deleted ${engineLabel[db.engine]} database ${db.name}`, details: { engine: db.engine } });
       return { ok: true };
     });
 
+    // New password for the app user. The old one stops working right away.
+    api.post("/api/databases/:id/rotate-password", async (req, reply) => {
+      const db = await loadDb(req, reply, "databases.rotate");
+      if (!db) return;
+      const password = generatePassword();
+      // Save the new password and change it in the engine together: if either fails, neither happens.
+      const client = await meta.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("UPDATE databases SET password_enc = $2 WHERE id = $1", [db.id, encrypt(password)]);
+        await engines[db.engine].setPassword(db.name, db.username, password);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        await record({ kind: "database.password_rotate_failed", level: "error", target: db.name, ip: req.ip, actor: actorOf(req),
+          message: `Could not change the password of ${db.name}: ${(err as Error).message}` });
+        return reply.code(500).send({ error: `Could not change the password: ${(err as Error).message}` });
+      } finally {
+        client.release();
+      }
+      await engines[db.engine].forget(db.id); // the monitor reconnects with the new password
+      await record({ kind: "database.password_rotated", level: "warn", target: db.name, ip: req.ip, actor: actorOf(req),
+        message: `New password for ${db.name}: apps must use the new connection string`, details: { engine: db.engine } });
+      const updated = (await getDatabase(db.id))!;
+      return { ...publicView(updated), connection: connectionFor(req, updated, password) };
+    });
+
     api.post("/api/databases/:id/check", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
-      const db = await getDatabase(id);
-      if (!db) return reply.code(404).send({ error: "Not found" });
+      const db = await loadDb(req, reply, "databases.view");
+      if (!db) return;
       return checkDatabase(db);
     });
 
     // ---- explorer: tables, relationships and a query console (runs as the database's own user) ----
     api.get("/api/databases/:id/schema", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
-      const db = await getDatabase(id);
-      if (!db) return reply.code(404).send({ error: "Not found" });
+      const db = await loadDb(req, reply, "databases.query");
+      if (!db) return;
       try {
         return await getSchema(db);
       } catch (err) {
@@ -150,10 +202,9 @@ export async function registerRoutes(app: FastifyInstance) {
     });
 
     api.post("/api/databases/:id/query", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
+      const db = await loadDb(req, reply, "databases.query");
+      if (!db) return;
       const { query } = z.object({ query: z.string().trim().min(1, "Type a query first").max(100_000) }).parse(req.body);
-      const db = await getDatabase(id);
-      if (!db) return reply.code(404).send({ error: "Not found" });
       try {
         return await runQuery(db, query);
       } catch (err) {
@@ -167,10 +218,64 @@ export async function registerRoutes(app: FastifyInstance) {
     });
 
     api.get("/api/databases/:id/latency", async (req, reply) => {
-      const { id } = idParams.parse(req.params);
+      const db = await loadDb(req, reply, "databases.view");
+      if (!db) return;
       const { hours } = z.object({ hours: z.coerce.number().int().min(1).max(24 * 30).default(24) }).parse(req.query);
-      if (!(await getDatabase(id))) return reply.code(404).send({ error: "Not found" });
-      return { hours, points: await latencySeries(id, hours, config.checkIntervalSeconds) };
+      return { hours, points: await latencySeries(db.id, hours, config.checkIntervalSeconds) };
+    });
+
+    // ---- activity history ----
+    api.get("/api/activity", { preHandler: need("activity.view") }, async (req) => {
+      const q = z.object({
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+        before: z.coerce.number().int().positive().optional(),
+        filter: z.enum(["all", "problems"]).default("all"),
+      }).parse(req.query);
+      const p = req.principal!;
+      if (p.scopeAll) return listActivity(q);
+      // Limited roles: only events about their own databases and buckets, and their own actions.
+      const [dbs, buckets] = await Promise.all([listDatabases(), listBuckets()]);
+      const targets = [
+        ...dbs.filter((d) => p.databases.has(d.id)).map((d) => d.name),
+        ...buckets.filter((b) => p.buckets.has(b.id)).map((b) => b.name),
+      ];
+      return listActivity({ ...q, scope: { userId: p.userId, targets } });
+    });
+
+    // For your own scripts (backup.sh, deploys): add an entry with "Authorization: Bearer <ADMIN_PASSWORD>".
+    api.post("/api/activity", async (req, reply) => {
+      if (!isSuperAdmin(req.principal!)) return forbidden(reply);
+      const body = z.object({
+        kind: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/, "kind looks like backup.finished"),
+        level: z.enum(["info", "warn", "error"]).default("info"),
+        message: z.string().trim().min(1).max(500),
+        target: z.string().max(100).optional(),
+        details: z.record(z.string(), z.unknown()).optional(),
+      }).safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? "Invalid input" });
+      if (/^(auth|database|bucket|server|account|role|settings)\./.test(body.data.kind)) {
+        return reply.code(400).send({ error: "That kind is reserved for Heaven itself" });
+      }
+      await record({ ...body.data, ip: req.ip, actor: actorOf(req) });
+      return reply.code(201).send({ ok: true });
+    });
+
+    // ---- server resources and space used ----
+    api.get("/api/system", { preHandler: need("server.view") }, async (req) => {
+      const p = req.principal!;
+      const fresh = (req.query as { fresh?: string }).fresh === "1";
+      const [snap, lastBackup, dbs, buckets] = await Promise.all([
+        getSnapshot(fresh ? 0 : Infinity), lastActivity("backup."), listDatabases(), listBuckets(),
+      ]);
+      // Sizes are a few minutes old: leave out anything deleted since, and anything outside the caller's role.
+      const dbIds = new Set(dbs.filter((d) => canDatabase(p, "databases.view", d.id)).map((d) => d.id));
+      const bucketNames = new Set(buckets.filter((b) => canBucket(p, "buckets.view", b.id)).map((b) => b.name));
+      return {
+        ...snap,
+        databases: snap.databases.filter((d) => dbIds.has(d.id)),
+        buckets: snap.buckets.filter((b) => bucketNames.has(b.name)),
+        lastBackup: can(p, "activity.view") ? lastBackup : null,
+      };
     });
   });
 }

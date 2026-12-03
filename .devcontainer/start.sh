@@ -21,6 +21,6 @@ cat <<EOF
 
 Heaven is starting (the first build takes a few minutes).
   Open it:  PORTS tab -> port 8080 "Heaven dashboard" -> globe icon
-  Login:    $(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-)
-  (Show the password again any time with:  grep ADMIN_PASSWORD .env)
+  Login:    $(grep '^ADMIN_EMAIL=' .env | cut -d= -f2- || echo admin@heaven.local)  /  $(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2-)
+  (Show them again any time with:  grep -E 'ADMIN_(EMAIL|PASSWORD)' .env)
 EOF

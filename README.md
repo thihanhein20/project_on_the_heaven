@@ -17,7 +17,18 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
-- **Backups**: `scripts/backup.sh` dumps all databases and files; `scripts/restore.sh` restores them
+- **Server page**: disk, memory, swap and Redis memory, plus how much space every database and
+  bucket uses. A banner warns on every page when the disk or Redis memory is nearly full.
+- **Activity history**: logins and wrong passwords, databases and buckets created or deleted,
+  password and key changes, databases going down and coming back, backups and deploys.
+  Stored in Heaven's own database, so it survives restarts and deploys.
+- **Rotate password**: one click gives a database's user a new password; the old one stops working.
+- **Accounts and roles**: super admin, admin and your own roles, limited to chosen databases and
+  buckets. Email + password login with optional (or required) Google Authenticator 2FA.
+- **Backups**: `scripts/backup.sh` dumps all databases and files and can upload an **encrypted**
+  copy to DigitalOcean Spaces (or any S3-compatible storage). `scripts/fetch-backup.sh` and
+  `scripts/restore.sh` bring them back on a new server.
+- **Logs** of every container are capped (3 × 10 MB), so they can't fill the disk.
 
 ```
  your apps ──(connection string)──▶ Postgres / MongoDB / Redis ◀──(ping every 30s)──┐
@@ -31,7 +42,7 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 2. Wait a few minutes. The codespace creates `.env` with random secrets and starts
    PostgreSQL, MongoDB, Redis and the control panel by itself (see `.devcontainer/`).
 3. Open the **PORTS** tab, find port **8080 "Heaven dashboard"**, and click the globe icon.
-4. Log in with the password printed in the terminal (or run `grep ADMIN_PASSWORD .env`).
+4. Log in with the email and password printed in the terminal (or run `grep -E 'ADMIN_(EMAIL|PASSWORD)' .env`).
 
 The link is private to your GitHub account. Codespaces stops itself when idle and keeps
 your data until you delete the codespace. Only the dashboard and the storage API (HTTPS)
@@ -163,6 +174,41 @@ MongoDB commands are read as data, never executed as JavaScript on Heaven's serv
 `updateOne/Many`, `replaceOne`, `deleteOne/Many`, `countDocuments`, `distinct`, `createIndex`,
 `getIndexes`, `drop`, `db.createCollection(...)`, `db.runCommand(...)` and `show collections`.
 
+## Accounts, roles and two-factor login
+
+Everyone logs in with their own **email and password**, plus a 6-digit code from
+**Google Authenticator** (or 1Password, Apple Passwords, Authy) if two-factor login is on.
+
+- **Super admin**: everything, including other super admin accounts and security settings.
+  The first one is created on first start from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env`.
+- **Admin**: everything except super admin accounts and security settings.
+- **Custom roles** (Team page → New role): pick what the role may do and on which databases and
+  buckets. For example, a "Blog developer" role that can query `blog_postgres` and upload to
+  `blog-uploads`, without seeing database passwords or any other project.
+
+| Permission | Allows |
+|---|---|
+| Databases: View / See passwords / Query & browse / Create / Rotate passwords / Delete | What it says. Without "See passwords", connection strings come back as `user:********@host` |
+| Storage: View & download / Upload & change files / Create / API keys & settings | Buckets and their files; only "API keys & settings" sees a bucket's key |
+| Server page, Activity | Those pages. Limited roles only see activity about their own databases and buckets |
+| Accounts & roles | Built-in roles only |
+
+Databases and buckets outside someone's role answer "not found", as if they didn't exist.
+
+**New accounts** get a temporary password (shown once) and must choose their own at first login.
+**Two-factor login** is turned on under your name (bottom left of the dashboard): scan the QR code,
+type a code, and save the 10 one-time **recovery codes** for when you lose your phone. A super admin
+can make it required for everyone (Team → Security), and can turn it off for someone who lost their phone.
+
+**Locked out?** On the server: `./scripts/reset-login.sh you@example.com` gives that account a new
+temporary password and turns off its two-factor login.
+
+**Scripts** (backup.sh, deploys, your own automation) use the server key:
+`Authorization: Bearer <ADMIN_PASSWORD>`. It acts as a super admin, so keep `.env` private.
+
+Everything is recorded on the Activity page with who did it: logins, wrong passwords and codes,
+accounts and roles created or changed, 2FA turned on or off, recovery codes used.
+
 ## Tests and automatic deployment
 
 Every push to `claude/dev` and every pull request into `main` runs CI: type-checks, unit tests,
@@ -175,13 +221,14 @@ Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `panel`, `caddy` |
+| `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `redis`, `panel`, `caddy` |
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |
 | `control-panel/src/storage*.ts` | File storage: safe path handling, upload/download, signed links, bucket API |
-| `control-panel/src/explorer.ts`, `mongo-shell.ts` | Schema reading, query console, mongosh-style command parser |
+| `control-panel/src/explorer.ts`, `mongo-shell.ts`, `redis-shell.ts` | Schema reading, query console, mongosh-style and redis-cli-style parsers |
+| `control-panel/src/activity.ts`, `system.ts` | Activity history; disk, memory and size measurements |
 | `control-panel/public/` | Dashboard (plain HTML/CSS/JS, no build step) |
-| `scripts/` | `init-env.sh`, `backup.sh`, `restore.sh` |
+| `scripts/` | `init-env.sh`, `backup.sh`, `fetch-backup.sh`, `restore.sh`, `deploy-remote.sh` |
 
 **Isolation.** For Postgres, each database gets an owner role and `CONNECT` is revoked from
 everyone else. For MongoDB, each database gets a user with `dbOwner` on that database only.
@@ -204,8 +251,9 @@ travel time to your apps. Results are kept for `RETENTION_DAYS` (default 14).
 
 ## API
 
-Everything the dashboard does is available over HTTP. Admin endpoints (`/api/...`) accept the
-dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
+Everything the dashboard does is available over HTTP. Admin endpoints (`/api/...`) accept a
+dashboard login (cookie) or the server key `Authorization: Bearer <ADMIN_PASSWORD>`, and each
+one checks the caller's role.
 
 **Databases**
 
@@ -219,7 +267,39 @@ dashboard login or `Authorization: Bearer <ADMIN_PASSWORD>`.
 | `GET` | `/api/databases/:id/schema` | Tables/collections, columns, keys and relationships |
 | `POST` | `/api/databases/:id/query` | `{"query": "SELECT ..."}` or `{"query": "db.users.find({})"}`; runs as that database's own user |
 | `DELETE` | `/api/databases/:id` | Body `{"confirm": "<name>"}`; drops the database and its user |
+| `POST` | `/api/databases/:id/rotate-password` | New password for the database's user; returns the new connection strings |
 | `GET` | `/healthz` | Liveness |
+
+**Server and activity**
+
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/system` | Disk, memory, Redis memory, size of each database and bucket, last backup (`?fresh=1` measures now) |
+| `GET` | `/api/activity?limit=50&filter=problems&before=<id>` | Activity history, newest first |
+| `POST` | `/api/activity` | `{"kind": "backup.finished", "level": "info", "message": "..."}`; for your own scripts (super admin / server key) |
+
+**Login and your account**
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/api/login` | `{"email", "password"}`; sets the session cookie, or returns `{"twoFactor": true, "ticket"}` |
+| `POST` | `/api/login/2fa` | `{"ticket", "code"}`; the 6-digit code or a recovery code |
+| `GET` | `/api/session` | Who is logged in, their role and permissions |
+| `POST` | `/api/me/password` | `{"current", "next"}`; logs out your other devices |
+| `POST` | `/api/me/2fa/setup` → `/api/me/2fa/enable` | Secret + QR code, then `{"code"}` turns it on and returns recovery codes |
+| `POST` | `/api/me/2fa/disable`, `/api/me/2fa/recovery-codes` | `{"password"}` |
+
+**Team** (Accounts & roles permission)
+
+| Method | Path | |
+|---|---|---|
+| `GET` | `/api/team` | Accounts, roles, permissions, databases and buckets to choose from, settings |
+| `POST` | `/api/users` | `{"email", "name", "roleId"}`; returns a temporary password |
+| `PATCH` | `/api/users/:id` | `{"name", "email", "roleId", "active"}` |
+| `POST` | `/api/users/:id/reset-password`, `/api/users/:id/reset-2fa` | New temporary password / turn off 2FA |
+| `DELETE` | `/api/users/:id` | Delete an account (never the last super admin) |
+| `POST`, `PUT`, `DELETE` | `/api/roles`, `/api/roles/:id` | `{"name", "description", "permissions": [...], "scopeAll", "databases": [ids], "buckets": [ids]}` |
+| `PATCH` | `/api/settings` | `{"require2fa": true}` (super admin) |
 
 **Buckets (admin)**
 
