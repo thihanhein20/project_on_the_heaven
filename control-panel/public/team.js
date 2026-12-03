@@ -1,5 +1,5 @@
 // Team page: accounts, roles and the "require 2FA" setting.
-import { initials } from "./account.js";
+import { initials, setIdleLimit } from "./account.js";
 import { $, api, copyWithFeedback, esc, toast } from "./common.js";
 
 let team = null; // last GET /api/team
@@ -43,6 +43,9 @@ export async function showTeam(silent = false) {
   $("tm-require2fa").checked = team.settings.require2fa;
   $("tm-require2fa").disabled = !team.you.superAdmin;
   $("tm-2fa-row").classList.toggle("disabled", !team.you.superAdmin);
+  if (document.activeElement !== $("tm-idle")) $("tm-idle").value = String(team.settings.idleMinutes);
+  $("tm-idle").disabled = !team.you.superAdmin;
+  $("tm-idle-row").classList.toggle("disabled", !team.you.superAdmin);
 }
 
 function renderUsers() {
@@ -289,6 +292,18 @@ export function initTeam() {
       showTeam(true);
     } catch (err) {
       $("ro-error").textContent = err.message;
+    }
+  });
+
+  $("tm-idle").addEventListener("change", async (e) => {
+    const minutes = Number(e.target.value);
+    try {
+      await api("/api/settings", { method: "PATCH", body: { idleMinutes: minutes } });
+      toast(minutes ? `Inactive accounts are logged out after ${minutes} minutes` : "Accounts stay logged in when inactive");
+      setIdleLimit(minutes); // applies to this browser straight away too
+    } catch (err) {
+      $("tm-error").textContent = err.message;
+      showTeam(true);
     }
   });
 

@@ -70,6 +70,7 @@
         <button type="button" id="otp-back" class="ghost block">Back</button>
       </form>
       <p id="login-error" class="error" role="alert"></p>
+      <p id="login-note" class="login-note" role="status" hidden></p>
     </div>
   </main>
 
@@ -394,6 +395,17 @@
         <section class="panel">
           <label class="check toggle-row" id="tm-2fa-row"><input type="checkbox" id="tm-require2fa" />
             <span><b>Require two-factor login for everyone</b><small id="tm-2fa-note">Accounts without it must set it up before they can do anything else. Only a super admin can change this.</small></span></label>
+          <div class="toggle-row setting-row" id="tm-idle-row">
+            <span><b>Log out after inactivity</b><small>When nobody clicks or types for this long, the dashboard logs out (with a warning a minute before). Also applies to a laptop that went to sleep with it open.</small></span>
+            <select id="tm-idle" aria-label="Log out after inactivity">
+              <option value="5">5 minutes</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="60">1 hour</option>
+              <option value="0">Never</option>
+            </select>
+          </div>
         </section>
         <p id="tm-error" class="error" role="alert"></p>
       </main>
@@ -600,6 +612,12 @@
     </div>
     <p id="s-error" class="error" role="alert"></p>
   </dialog>
+
+  <div id="idle-warning" class="idle-warning" role="alertdialog" aria-live="assertive" hidden>
+    <svg class="ic"><use href="#i-alert"/></svg>
+    <span>You'll be logged out in <b id="idle-seconds">60</b>s because nothing happened for a while.</span>
+    <button type="button" id="idle-stay" class="primary small-btn">Stay logged in</button>
+  </div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 

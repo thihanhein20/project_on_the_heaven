@@ -277,6 +277,34 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.locator(".toast", { hasText: `Deleted bucket ${BUCKET}` }).waitFor();
   });
 
+  step("logs out after 15 minutes without activity, with a warning first", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => pageErrors.push(e.message));
+    await p.clock.install(); // fake time, so the test doesn't wait 15 minutes
+    try {
+      await p.goto(`${BASE}/`);
+      await p.fill("#email", ADMIN_EMAIL);
+      await p.fill("#password", PASSWORD!);
+      await p.press("#password", "Enter");
+      await p.locator("#me-name").waitFor();
+      await p.clock.fastForward("14:10");
+      await p.locator("#idle-warning:not([hidden])").waitFor();
+      await p.click("#idle-stay"); // a click counts as activity
+      await p.locator("#idle-warning").waitFor({ state: "hidden" });
+      await p.clock.fastForward("14:10");
+      await p.locator("#idle-warning:not([hidden])").waitFor();
+      await p.clock.fastForward("01:10");
+      await p.locator("#login-view:not([hidden])").waitFor();
+      await p.locator("#login-note", { hasText: "away for a while" }).waitFor();
+      // The server ended the session too: reloading doesn't log back in.
+      await p.reload();
+      await p.locator("#login-view:not([hidden])").waitFor();
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test("no JavaScript errors on any page", () => {
     assert.deepEqual(pageErrors, []);
   });

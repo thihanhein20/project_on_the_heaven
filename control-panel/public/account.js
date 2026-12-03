@@ -1,5 +1,5 @@
 // Login (email + password, then the 2FA code), first-login steps, and "Your account".
-import { $, api, copyWithFeedback, currentUser, esc, setMe, toast } from "./common.js";
+import { $, api, copyWithFeedback, currentUser, esc, idleMs, setMe, toast } from "./common.js";
 
 let ticket = null; // between "password OK" and "2FA code OK"
 let require2fa = false;
@@ -32,18 +32,26 @@ function loginStep(otp) {
   }
 }
 
-export function showLogin() {
+const IDLE_NOTE = "You were logged out because you were away for a while. Log in again to continue.";
+
+/** `reason: "idle"` shows why the person is back on the login page. */
+export function showLogin(reason) {
   ticket = null;
+  idleLimitMs = 0;
+  hideIdleWarning();
   setMe(null);
   views("login");
   loginStep(false);
+  $("login-note").hidden = reason !== "idle";
+  $("login-note").textContent = reason === "idle" ? IDLE_NOTE : "";
 }
 
 /** After any login step: ask the server where we stand and go there. */
 export async function enter() {
   const s = await api("/api/session");
-  if (!s.loggedIn) return showLogin();
+  if (!s.loggedIn) return showLogin(s.reason);
   require2fa = s.require2fa;
+  idleLimitMs = (s.idleMinutes ?? 0) * 60_000;
   setMe(s.user);
   renderChip();
   if (s.gate) return showGate(s.gate);
@@ -51,9 +59,40 @@ export async function enter() {
   onEnter();
 }
 
-export async function logout() {
-  await api("/api/logout", { method: "POST" }).catch(() => {});
-  showLogin();
+export async function logout(reason) {
+  await api("/api/logout", { method: "POST", body: reason ? { reason } : undefined }).catch(() => {});
+  onLeave();
+  showLogin(reason);
+}
+
+// ---------------- log out after inactivity ----------------
+
+const WARN_MS = 60_000;
+let idleLimitMs = 0; // from the server's "log out after inactivity" setting; 0 = never
+let onLeave = () => {};
+
+export function setIdleLimit(minutes) {
+  idleLimitMs = minutes * 60_000;
+  checkIdle();
+}
+
+function hideIdleWarning() {
+  $("idle-warning").hidden = true;
+}
+
+/** Runs every few seconds: a warning one minute before, then log out. */
+function checkIdle() {
+  if (!idleLimitMs || $("app-view").hidden) return hideIdleWarning();
+  const left = idleLimitMs - idleMs();
+  if (left <= 0) {
+    hideIdleWarning();
+    logout("idle");
+  } else if (left <= WARN_MS) {
+    $("idle-seconds").textContent = String(Math.ceil(left / 1000));
+    $("idle-warning").hidden = false;
+  } else {
+    hideIdleWarning();
+  }
 }
 
 // ---------------- before using the dashboard: own password / 2FA ----------------
@@ -212,8 +251,9 @@ function openProfile() {
   $("profile-dialog").showModal();
 }
 
-export function initAccount({ entered }) {
+export function initAccount({ entered, left }) {
   onEnter = entered;
+  onLeave = left ?? (() => {});
 
   $("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -255,8 +295,10 @@ export function initAccount({ entered }) {
       $("gate-error").textContent = err.message;
     }
   });
-  $("gate-logout").addEventListener("click", logout);
-  $("logout").addEventListener("click", logout);
+  $("gate-logout").addEventListener("click", () => logout());
+  $("logout").addEventListener("click", () => logout());
+  $("idle-stay").addEventListener("click", hideIdleWarning); // the click itself counts as activity
+  setInterval(checkIdle, 5000);
 
   $("me-button").addEventListener("click", openProfile);
   $("p-name-form").addEventListener("submit", async (e) => {

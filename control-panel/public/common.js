@@ -26,15 +26,38 @@ export function applyPerms(root = document) {
   root.querySelectorAll("[data-perm]").forEach((el) => el.classList.toggle("no-perm", !can(el.dataset.perm)));
 }
 
+// ---------- inactivity: only real clicks and typing count, not the automatic refresh ----------
+const INPUT_KEY = "heaven.lastInput"; // shared between tabs
+let lastInput = Date.now();
+
+function noteInput() {
+  const now = Date.now();
+  if (now - lastInput < 2000) return; // mousemove fires constantly
+  lastInput = now;
+  try { localStorage.setItem(INPUT_KEY, String(now)); } catch { /* this tab still counts */ }
+}
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "mousemove"]) {
+  window.addEventListener(ev, noteInput, { capture: true, passive: true });
+}
+
+/** Milliseconds since the last click or key press in any Heaven tab. */
+export function idleMs() {
+  let shared = 0;
+  try { shared = Number(localStorage.getItem(INPUT_KEY)) || 0; } catch { /* ignore */ }
+  return Math.max(0, Date.now() - Math.max(lastInput, shared));
+}
+
 export async function api(path, options = {}) {
   const res = await fetch(path, {
     ...options,
-    headers: options.body ? { "Content-Type": "application/json" } : {},
+    // The server uses this to log out people who walked away, even if this page keeps refreshing.
+    headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), "X-Heaven-Idle": String(idleMs()) },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/me/")) {
-    unauthorizedHandler();
-    throw new Error("Not logged in");
+    const data = await res.json().catch(() => ({}));
+    unauthorizedHandler(data);
+    throw new Error(data.error || "Not logged in");
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 403 && data.gate) {
