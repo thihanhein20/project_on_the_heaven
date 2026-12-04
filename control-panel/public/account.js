@@ -36,6 +36,9 @@ const IDLE_NOTE = "You were logged out because you were away for a while. Log in
 
 /** `reason: "idle"` shows why the person is back on the login page. */
 export function showLogin(reason) {
+  // A request sent just before logging out can come back "not logged in" afterwards. Once the login
+  // page is up, keep it as it is, including the "you were away" note and whatever was typed.
+  if (!reason && !$("login-view").hidden) return;
   ticket = null;
   idleLimitMs = 0;
   hideIdleWarning();
