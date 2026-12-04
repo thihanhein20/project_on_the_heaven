@@ -310,6 +310,18 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     }
   });
 
+  step("the docs open, switch code tabs everywhere and search", async () => {
+    await page.goto(`${BASE}/docs/postgresql`);
+    await page.locator(".tabs .tab-bar button", { hasText: "Python" }).first().click();
+    assert.ok((await page.locator(".tabs .code[data-tab='Python']:not([hidden])").count()) > 0);
+    assert.equal(await page.locator(".tabs .code[data-tab='Node.js']:not([hidden])").count(), 0, "every group switched to Python");
+    await page.fill("#search", "signed link");
+    await page.locator("#search-results a").first().waitFor();
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\/docs\/storage/);
+    await page.goto(`${BASE}/`);
+  });
+
   test("no JavaScript errors on any page", () => {
     assert.deepEqual(pageErrors, []);
   });
