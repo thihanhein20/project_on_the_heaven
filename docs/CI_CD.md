@@ -50,7 +50,9 @@ What happens on the server:
 2. **Backup:** `scripts/backup.sh` dumps all databases and files, if the stack is already running.
 3. **Snapshot:** the current code is copied to `.previous/` for rollback.
 4. **Upload:** the new code is copied with rsync. Your `.env`, `backups/` and Docker volumes are never touched.
-5. **Activate:** `docker compose up -d --build`, then it waits for `/healthz`.
+5. **Activate:** builds the new image while the old release keeps running, has Caddy load the new Caddyfile, then
+   `docker compose up -d` restarts what changed and it waits for `/healthz`. While the dashboard restarts, Caddy
+   holds each request for up to 30 seconds instead of failing it; after that it shows a "Heaven is updating" page.
 6. **Rollback:** if the new version doesn't become healthy within about 3 minutes, the previous
    code is restored and restarted, and the deploy is marked as failed.
 

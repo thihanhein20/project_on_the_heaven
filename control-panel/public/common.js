@@ -30,13 +30,17 @@ export function applyPerms(root = document) {
 const INPUT_KEY = "heaven.lastInput"; // shared between tabs
 let lastInput = Date.now();
 
-function noteInput() {
+// The mouse only passing over the window doesn't count: with Heaven open beside another app, every trip of
+// the cursor across it would restart the timer. Neither does scrolling a window that isn't focused (macOS
+// scrolls whatever is under the pointer), for the same reason.
+function noteInput(e) {
+  if (e.type === "wheel" && !document.hasFocus()) return;
   const now = Date.now();
-  if (now - lastInput < 2000) return; // mousemove fires constantly
+  if (now - lastInput < 2000) return; // scrolling fires many events
   lastInput = now;
   try { localStorage.setItem(INPUT_KEY, String(now)); } catch { /* this tab still counts */ }
 }
-for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "mousemove"]) {
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) {
   window.addEventListener(ev, noteInput, { capture: true, passive: true });
 }
 

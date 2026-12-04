@@ -176,7 +176,8 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The folder, not the file: a deploy replaces the Caddyfile, and a file mount would keep showing the old one.
+      - ./infra/caddy:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
     networks: [heaven_net]

@@ -15,6 +15,16 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.12.1 · Nimbus
+
+Fixes "log out after inactivity" not logging out: moving the mouse over the dashboard counted as activity, so with
+Heaven open beside another app it could stay logged in for hours. Now only clicks, typing, touch and scrolling the
+focused window count, as the setting says.
+
+The site no longer shows errors during a deploy. While the dashboard restarts, Caddy holds each request and retries
+for up to 30 seconds, so pages load a little slower instead of failing. If it takes longer, a "Heaven is updating" page
+reloads itself until the dashboard is back. The new release is built before anything stops.
+
 ## v0.12.0 · Monsoon
 
 MongoDB accepts TLS connections only, so its port can be opened to the internet safely. The "from the same server"

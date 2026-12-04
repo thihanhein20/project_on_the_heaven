@@ -35,6 +35,17 @@ release_label() {
   return 0
 }
 
+# Builds first, while the old release keeps serving, then restarts what changed. In between, Caddy loads the
+# release's Caddyfile, which holds requests while the dashboard restarts instead of failing them.
+start_release() {
+  docker compose build || return 1
+  if [ -n "$(docker compose ps -q caddy 2>/dev/null)" ]; then
+    docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+      || log "could not reload Caddy's settings (it keeps the ones it has)"
+  fi
+  docker compose up -d --remove-orphans
+}
+
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1 && return 0
@@ -72,7 +83,7 @@ case "$PHASE" in
 
     LABEL="$(release_label)" # read now: a rollback puts the old release.json back
     log "building and starting release ${LABEL}$REVISION"
-    if docker compose up -d --build --remove-orphans && healthy; then
+    if start_release && healthy; then
       echo "$REVISION" > .deployed-revision
       log "release $REVISION is live and healthy"
       announce info deploy.finished "Deployed release ${LABEL}(${REVISION:0:12})"
@@ -87,7 +98,7 @@ case "$PHASE" in
     if [ -d .previous ] && [ -f .previous/docker-compose.yml ]; then
       log "rolling back to the previous release ($(cat .deployed-revision 2>/dev/null || echo unknown))"
       rsync -a --delete --exclude .env --exclude backups --exclude .previous .previous/ ./
-      if docker compose up -d --build --remove-orphans && healthy; then
+      if start_release && healthy; then
         log "rollback complete: the previous release is running again"
         announce error deploy.rolled_back "Release ${LABEL}(${REVISION:0:12}) failed its health check, so the previous release was put back"
       else
