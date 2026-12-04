@@ -1,5 +1,5 @@
 // Team page: accounts, roles and the "require 2FA" setting.
-import { initials } from "./account.js";
+import { initials, openProfile, setIdleLimit } from "./account.js";
 import { $, api, copyWithFeedback, esc, toast } from "./common.js";
 
 let team = null; // last GET /api/team
@@ -43,6 +43,9 @@ export async function showTeam(silent = false) {
   $("tm-require2fa").checked = team.settings.require2fa;
   $("tm-require2fa").disabled = !team.you.superAdmin;
   $("tm-2fa-row").classList.toggle("disabled", !team.you.superAdmin);
+  if (document.activeElement !== $("tm-idle")) $("tm-idle").value = String(team.settings.idleMinutes);
+  $("tm-idle").disabled = !team.you.superAdmin;
+  $("tm-idle-row").classList.toggle("disabled", !team.you.superAdmin);
 }
 
 function renderUsers() {
@@ -122,8 +125,12 @@ function openUser(user) {
   for (const id of ["u-name", "u-email", "u-role", "u-active", "u-reset-pw", "u-reset-2fa", "u-delete", "u-save"]) $(id).disabled = !!locked;
   if (self) for (const id of ["u-role", "u-active", "u-reset-pw", "u-reset-2fa", "u-delete"]) $(id).disabled = true;
   $("u-role-hint").textContent = locked ? "Only a super admin can change a super admin account."
-    : self ? "This is you. Change your own password and 2FA under Your account (bottom left)."
+    : self ? "This is you: you can change your name and email here. Your password and two-factor login are under Your account."
     : "The role decides what this account can see and do.";
+  // Your own account: no lock-out / reset / delete buttons (they'd be disabled anyway), but a way to your settings.
+  $("u-open-profile").hidden = !self;
+  $("u-active-row").hidden = !!self;
+  $("u-actions").hidden = !!self;
   if (user) {
     $("u-active").checked = user.active;
     $("u-reset-2fa").hidden = !user.totpEnabled;
@@ -266,6 +273,7 @@ export function initTeam() {
   });
 
   $("user-form").addEventListener("submit", saveUser);
+  $("u-open-profile").addEventListener("click", openProfile);
   $("u-secret-copy").addEventListener("click", (e) => copyWithFeedback(e.currentTarget, $("u-secret-value").textContent));
   $("u-reset-pw").addEventListener("click", () =>
     userAction("/reset-password", "POST", `Give ${editingUser.email} a new temporary password? Their current password stops working and they are logged out.`,
@@ -289,6 +297,18 @@ export function initTeam() {
       showTeam(true);
     } catch (err) {
       $("ro-error").textContent = err.message;
+    }
+  });
+
+  $("tm-idle").addEventListener("change", async (e) => {
+    const minutes = Number(e.target.value);
+    try {
+      await api("/api/settings", { method: "PATCH", body: { idleMinutes: minutes } });
+      toast(minutes ? `Inactive accounts are logged out after ${minutes} minutes` : "Accounts stay logged in when inactive");
+      setIdleLimit(minutes); // applies to this browser straight away too
+    } catch (err) {
+      $("tm-error").textContent = err.message;
+      showTeam(true);
     }
   });
 

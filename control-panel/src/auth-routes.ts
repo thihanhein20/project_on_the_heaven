@@ -94,7 +94,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
   app.post("/api/logout", async (req, reply) => {
     const p = await principalFromCookie(req);
-    if (p) await record({ kind: "auth.logout", message: "Logged out", ip: req.ip, actor: { id: p.userId, label: p.email } });
+    // The dashboard logs itself out after the inactivity time and says so.
+    const idle = (req.body as { reason?: string } | undefined)?.reason === "idle";
+    const message = idle ? `Logged out after ${(await getSettings()).idleMinutes} minutes without activity` : "Logged out";
+    if (p) await record({ kind: idle ? "auth.idle_logout" : "auth.logout", message, ip: req.ip, actor: { id: p.userId, label: p.email } });
     const token = req.cookies[SESSION_COOKIE];
     if (token) await deleteSession(token);
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
@@ -103,8 +106,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
   app.get("/api/session", async (req) => {
     const p = await principalFromCookie(req);
-    if (!p) return { loggedIn: false };
-    return { loggedIn: true, user: meView(p), gate: await blockedReason(p), require2fa: (await getSettings()).require2fa };
+    if (!p) return { loggedIn: false, reason: req.sessionEnded };
+    const settings = await getSettings();
+    return { loggedIn: true, user: meView(p), gate: await blockedReason(p), require2fa: settings.require2fa, idleMinutes: settings.idleMinutes };
   });
 
   // ---- your own account (allowed even before changing a temporary password or setting up 2FA) ----
@@ -128,9 +132,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return false;
     };
 
-    api.get("/api/me", async (req) => ({
-      user: meView(req.principal!), gate: await blockedReason(req.principal!), require2fa: (await getSettings()).require2fa,
-    }));
+    api.get("/api/me", async (req) => {
+      const settings = await getSettings();
+      return { user: meView(req.principal!), gate: await blockedReason(req.principal!), require2fa: settings.require2fa, idleMinutes: settings.idleMinutes };
+    });
 
     api.patch("/api/me", async (req) => {
       const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(req.body);

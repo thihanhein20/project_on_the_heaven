@@ -110,9 +110,9 @@ async function showDbPage(id, sub) {
 window.addEventListener("hashchange", () => {
   if (!$("app-view").hidden) route();
 });
-onUnauthorized(() => { stopRefresh(); showLogin(); });
+onUnauthorized((data) => { stopRefresh(); showLogin(data?.reason); });
 onGate((gate) => { stopRefresh(); showGate(gate); });
-initAccount({ entered: showApp });
+initAccount({ entered: showApp, left: stopRefresh });
 initTeam();
 initDialogs();
 setTheme(currentTheme());

@@ -10,6 +10,8 @@ declare module "fastify" {
   interface FastifyRequest {
     /** Set by requireAuth: who is making this request. */
     principal?: Principal;
+    /** Set when this request's session was just ended for inactivity. */
+    sessionEnded?: "idle";
   }
 }
 
@@ -84,12 +86,27 @@ export function setSessionCookie(reply: FastifyReply, token: string, expires: Da
   });
 }
 
+/** Milliseconds since the person last clicked or typed, sent by the dashboard with every request. */
+function reportedIdleMs(req: FastifyRequest): number {
+  const raw = Number(req.headers["x-heaven-idle"]);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
 /** The logged-in account behind this request's cookie, if any. Does not apply 2FA / password gates. */
 export async function principalFromCookie(req: FastifyRequest): Promise<Principal | null> {
   const token = req.cookies[SESSION_COOKIE];
   if (!token) return null;
-  const userId = await sessionUser(token);
-  return userId ? loadPrincipal(userId) : null;
+  const s = await sessionUser(token, reportedIdleMs(req));
+  if (!s) return null;
+  if ("ended" in s) {
+    req.sessionEnded = "idle";
+    const { idleMinutes } = await getSettings();
+    const p = await loadPrincipal(s.userId);
+    await record({ kind: "auth.idle_logout", message: `Logged out after ${idleMinutes} minutes without activity`, ip: req.ip,
+      actor: p ? { id: p.userId, label: p.email } : null });
+    return null;
+  }
+  return loadPrincipal(s.userId);
 }
 
 /** Who is calling (cookie or server key), or null. Used where logging in is optional (file downloads). */
@@ -123,7 +140,7 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
     return reply.code(401).send({ error: "Not logged in" });
   }
   const p = await principalFromCookie(req);
-  if (!p) return reply.code(401).send({ error: "Not logged in" });
+  if (!p) return reply.code(401).send(notLoggedIn(req));
   req.principal = p;
   const gate = await blockedReason(p);
   if (gate && !req.url.startsWith("/api/me")) {
@@ -132,6 +149,13 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
       gate,
     });
   }
+}
+
+/** The 401 body; says so when the session just ended for inactivity, so the login page can explain. */
+export function notLoggedIn(req: FastifyRequest) {
+  return req.sessionEnded === "idle"
+    ? { error: "You were logged out because you were away for a while", reason: "idle" }
+    : { error: "Not logged in" };
 }
 
 /** preHandler: the caller needs this permission (on at least some resource). */

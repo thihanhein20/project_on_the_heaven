@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   type Builtin, CUSTOM_ROLE_PERMISSIONS, deleteRole, deleteSessionsOf, getRole, getSettings, isSuperAdmin,
-  listRoles, newTemporaryPassword, normalizeEmail, otherActiveSuperAdmins, type Permission, PERMISSIONS, type Principal,
-  resetTwoFactor, saveRole, setPassword, setRequire2fa,
+  IDLE_CHOICES, listRoles, newTemporaryPassword, normalizeEmail, otherActiveSuperAdmins, type Permission, PERMISSIONS, type Principal,
+  resetTwoFactor, saveRole, saveSettings, setPassword,
 } from "./accounts.js";
 import { record } from "./activity.js";
 import { actorOf, need, requireAuth } from "./auth.js";
@@ -265,11 +265,22 @@ export async function registerTeamRoutes(app: FastifyInstance) {
     // ---------- security settings (super admin only) ----------
     api.patch("/api/settings", async (req, reply) => {
       if (!isSuperAdmin(req.principal!)) return refuse(reply, "Only a super admin can change security settings");
-      const { require2fa } = z.object({ require2fa: z.boolean() }).parse(req.body);
-      await setRequire2fa(require2fa);
-      await record({ kind: "settings.require_2fa", level: "warn", ip: req.ip, actor: actorOf(req),
-        message: require2fa ? "Two-factor login is now required for every account" : "Two-factor login is now optional" });
-      return getSettings();
+      const body = z.object({
+        require2fa: z.boolean().optional(),
+        idleMinutes: z.number().int().refine((n) => (IDLE_CHOICES as readonly number[]).includes(n), `Choose one of ${IDLE_CHOICES.join(", ")} minutes`).optional(),
+      }).safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? "Invalid input" });
+      const before = await getSettings();
+      const after = await saveSettings(body.data);
+      if (after.require2fa !== before.require2fa) {
+        await record({ kind: "settings.require_2fa", level: "warn", ip: req.ip, actor: actorOf(req),
+          message: after.require2fa ? "Two-factor login is now required for every account" : "Two-factor login is now optional" });
+      }
+      if (after.idleMinutes !== before.idleMinutes) {
+        await record({ kind: "settings.idle_logout", level: after.idleMinutes ? "info" : "warn", ip: req.ip, actor: actorOf(req),
+          message: after.idleMinutes ? `Accounts are now logged out after ${after.idleMinutes} minutes without activity` : "Accounts are no longer logged out when inactive" });
+      }
+      return after;
     });
   });
 }

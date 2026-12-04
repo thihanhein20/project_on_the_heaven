@@ -638,6 +638,25 @@ describe("accounts, roles and permissions", () => {
     assert.equal((await a("GET", "/api/databases")).status, 200);
   });
 
+  test("inactive sessions are logged out; the automatic refresh doesn't keep them alive", async () => {
+    assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 7 })).status, 400); // only the listed choices
+    assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 5 })).status, 200);
+    try {
+      const cookie = (await login(adminEmail, "admin-own-password-123")).cookie;
+      const withIdle = (ms: number) => call("GET", "/api/databases", { headers: { Cookie: cookie, "X-Heaven-Idle": String(ms) } });
+      assert.equal((await withIdle(4 * 60_000)).status, 200); // away 4 minutes: still in
+      assert.equal((await as(cookie)("GET", "/api/session")).body.idleMinutes, 5);
+      const ended = await withIdle(6 * 60_000); // away 6 minutes: logged out
+      assert.equal(ended.status, 401);
+      assert.equal(ended.body.reason, "idle");
+      assert.equal((await withIdle(0)).status, 401); // and the session is gone for good
+      const items: any[] = (await admin("GET", "/api/activity?limit=20")).body.items;
+      assert.ok(items.some((i) => i.kind === "auth.idle_logout" && i.actor === adminEmail));
+    } finally {
+      assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 15 })).status, 200);
+    }
+  });
+
   test("deactivating an account logs it out; a role in use can't be deleted", async () => {
     const a = as((await login(adminEmail, "admin-own-password-123")).cookie);
     assert.equal((await a("GET", "/api/databases")).status, 200);

@@ -122,6 +122,8 @@ export async function migrateAccounts(): Promise<void> {
       user_agent text
     );
     CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+    -- Last time the person actually did something (not the dashboard's automatic refresh).
+    ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
 
     CREATE TABLE IF NOT EXISTS settings (
       key   text PRIMARY KEY,
@@ -157,16 +159,42 @@ export async function ensureFirstSuperAdmin(): Promise<string | null> {
 
 // ---------- settings ----------
 
-export async function getSettings(): Promise<{ require2fa: boolean }> {
-  const { rows } = await meta.query("SELECT value FROM settings WHERE key = 'require_2fa'");
-  return { require2fa: rows[0]?.value === true };
+export interface Settings {
+  require2fa: boolean;
+  /** Log out after this many minutes without clicks or typing (0 = never). */
+  idleMinutes: number;
 }
 
-export async function setRequire2fa(on: boolean): Promise<void> {
-  await meta.query(
-    "INSERT INTO settings (key, value) VALUES ('require_2fa', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-    [JSON.stringify(on)],
-  );
+export const IDLE_CHOICES = [0, 5, 10, 15, 30, 60] as const;
+const DEFAULT_SETTINGS: Settings = { require2fa: false, idleMinutes: 15 };
+
+// Read on every request, so keep them for a few seconds.
+let settingsCache: { value: Settings; at: number } | null = null;
+
+export async function getSettings(): Promise<Settings> {
+  if (settingsCache && Date.now() - settingsCache.at < 5000) return settingsCache.value;
+  const { rows } = await meta.query("SELECT key, value FROM settings");
+  const stored = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const value: Settings = {
+    require2fa: stored.require_2fa === true,
+    idleMinutes: IDLE_CHOICES.includes(stored.idle_minutes) ? stored.idle_minutes : DEFAULT_SETTINGS.idleMinutes,
+  };
+  settingsCache = { value, at: Date.now() };
+  return value;
+}
+
+export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  const keys: [string, unknown][] = [];
+  if (patch.require2fa !== undefined) keys.push(["require_2fa", patch.require2fa]);
+  if (patch.idleMinutes !== undefined) keys.push(["idle_minutes", patch.idleMinutes]);
+  for (const [key, value] of keys) {
+    await meta.query(
+      "INSERT INTO settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [key, JSON.stringify(value)],
+    );
+  }
+  settingsCache = null;
+  return getSettings();
 }
 
 // ---------- users ----------
@@ -260,9 +288,30 @@ export async function createSession(userId: string, ip: string, userAgent: strin
   return { token, expires };
 }
 
-export async function sessionUser(token: string): Promise<string | null> {
-  const { rows } = await meta.query("SELECT user_id FROM sessions WHERE id_hash = $1 AND expires_at > now()", [sha256(token)]);
-  return rows[0]?.user_id ?? null;
+/**
+ * The account behind a session cookie, or why there is none.
+ * `idleMs` is how long ago the person last clicked or typed, as reported by the dashboard
+ * (requests without it, like opening a file link, count as activity). Sessions with no activity
+ * for longer than the "log out after inactivity" setting end here, also for a laptop that went
+ * to sleep with the dashboard open.
+ */
+export async function sessionUser(token: string, idleMs = 0): Promise<{ userId: string } | { ended: "idle"; userId: string } | null> {
+  const hash = sha256(token);
+  const { rows } = await meta.query("SELECT user_id, last_seen_at FROM sessions WHERE id_hash = $1 AND expires_at > now()", [hash]);
+  const s = rows[0];
+  if (!s) return null;
+  const { idleMinutes } = await getSettings();
+  // The dashboard tracks clicks and typing across all its tabs, so its report is what counts.
+  const activeAt = Date.now() - Math.min(Math.max(0, idleMs), 24 * 3600 * 1000);
+  if (idleMinutes > 0 && Date.now() - activeAt > idleMinutes * 60_000) {
+    await meta.query("DELETE FROM sessions WHERE id_hash = $1", [hash]);
+    return { ended: "idle", userId: s.user_id };
+  }
+  // Kept for the record ("last active"); only written when it moved noticeably.
+  if (Math.abs(activeAt - (s.last_seen_at as Date).getTime()) > 30_000) {
+    await meta.query("UPDATE sessions SET last_seen_at = $2 WHERE id_hash = $1", [hash, new Date(activeAt)]);
+  }
+  return { userId: s.user_id };
 }
 
 export async function deleteSession(token: string): Promise<void> {
