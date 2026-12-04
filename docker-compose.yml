@@ -74,8 +74,10 @@ services:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set in .env}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set in .env}
     command:
+      # Every connection must use TLS, including apps on heaven_net and Heaven's own dashboard, so the
+      # port can be opened to the internet (MONGO_BIND=0.0.0.0) without accepting unencrypted clients.
       - --tlsMode
-      - preferTLS
+      - requireTLS
       - --tlsCertificateKeyFile
       - /certs/mongo/mongo.pem
       - --tlsCAFile
@@ -90,7 +92,7 @@ services:
     ports:
       - "${MONGO_BIND:-127.0.0.1}:${PUBLIC_MONGO_PORT:-27017}:27017"
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test: ["CMD", "mongosh", "--quiet", "--tls", "--tlsCAFile", "/certs/mongo/ca.crt", "--tlsAllowInvalidHostnames", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -142,6 +144,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: heaven
       MONGO_HOST: mongo
+      MONGO_TLS: "true"
       MONGO_ROOT_USER: ${MONGO_ROOT_USER}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
       REDIS_HOST: redis

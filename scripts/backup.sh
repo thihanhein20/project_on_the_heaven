@@ -19,8 +19,10 @@ mkdir -p "$dir"
 
 # --clean: a restore replaces each database instead of mixing old and new rows.
 docker compose exec -T postgres pg_dumpall -U "$POSTGRES_USER" --clean --if-exists | gzip > "$dir/postgres.sql.gz"
+# MongoDB only accepts TLS. The tools connect to their own container, so the certificate is not checked.
 docker compose exec -T mongo mongodump \
   --username "$MONGO_ROOT_USER" --password "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin \
+  --ssl --tlsInsecure \
   --archive --gzip --quiet > "$dir/mongo.archive.gz"
 docker compose exec -T panel tar -C /data -czf - files > "$dir/files.tar.gz"
 # Redis: a point-in-time snapshot of all keys, plus the per-app users (their passwords are stored hashed).

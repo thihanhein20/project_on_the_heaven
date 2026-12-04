@@ -15,6 +15,14 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.12.0 · Monsoon
+
+MongoDB accepts TLS connections only, so its port can be opened to the internet safely. The "from the same server"
+connection string now includes the TLS options: apps on `heaven_net` that use the old string need the new one. The
+dashboard, health check and backups connect over TLS too. The docs explain how to open one database port and what
+`ECONNREFUSED` versus a timeout means. The diagram puts collections or tables that have no links in a grid as wide as the
+screen, instead of one tall column that "Fit" shrank until it couldn't be read.
+
 ## v0.11.0 · Lark
 
 Public documentation at `/docs`, in the style of a database vendor's docs: guides for PostgreSQL, MongoDB, Redis and file
