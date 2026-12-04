@@ -38,6 +38,19 @@ export interface Table {
   columns: Column[];
 }
 
+/** One of an app's own collections (the `collection` field of App Data documents). */
+export interface AppTable extends Table {
+  users: number; // users with at least one document in it
+}
+
+export interface AppSchema {
+  id: string;
+  name: string;
+  tables: AppTable[];
+  /** For the "user" filter: most recently active first. Empty without apps.view. */
+  users: { id: string; label: string | null; documents: number }[];
+}
+
 export interface Relation {
   from: { table: string; columns: string[] };
   to: { table: string; columns: string[] };
@@ -58,6 +71,8 @@ export interface Schema {
   relations: Relation[];
   /** Redis only */
   keyPrefix?: string;
+  /** Only for the database of an App Data app: its documents grouped by the app's own collection names. */
+  app?: AppSchema;
   keys?: RedisKey[];
   keysTruncated?: boolean;
 }
@@ -256,6 +271,67 @@ function bsonType(v: unknown): string {
   return typeof v;
 }
 
+/** Describes documents' fields from a sample: types seen and how many documents have each. */
+function sampleColumns(sample: Document[]): Column[] {
+  const seen = new Map<string, { types: Set<string>; n: number }>();
+  for (const doc of sample) {
+    for (const [k, v] of Object.entries(doc)) {
+      const e = seen.get(k) ?? { types: new Set<string>(), n: 0 };
+      let t = bsonType(v);
+      if (t === "array" && (v as unknown[]).length) t = `array<${bsonType((v as unknown[])[0])}>`;
+      e.types.add(t);
+      e.n++;
+      seen.set(k, e);
+    }
+  }
+  return [...seen.entries()]
+    .sort(([a], [b]) => (a === "_id" ? -1 : b === "_id" ? 1 : 0))
+    .map(([name, e]) => ({
+      name,
+      type: [...e.types].join(" | "),
+      nullable: e.n < sample.length || e.types.has("null"),
+      default: null,
+      pk: name === "_id",
+      unique: name === "_id",
+      fk: null,
+      presence: sample.length ? Math.round((e.n / sample.length) * 100) : 0,
+    }));
+}
+
+/**
+ * An App Data database keeps every document in one collection, `documents`, with the app's own
+ * collection name in a field. This lists those names like collections: counts, users, size, and the
+ * fields inside `data` (from the most recently saved documents), as the App view shows them.
+ */
+export function appTables(db: DatabaseRecord): Promise<AppTable[]> {
+  return withMongo(db, async (database) => {
+    const docs = database.collection("documents");
+    const [groups, samples] = await Promise.all([
+      docs.aggregate([
+        { $match: { deleted: false } },
+        { $group: { _id: { c: "$collection", o: "$owner" }, n: { $sum: 1 }, bytes: { $sum: "$bytes" } } },
+        { $group: { _id: "$_id.c", rows: { $sum: "$n" }, bytes: { $sum: "$bytes" }, users: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+        { $limit: 1000 },
+      ]).toArray(),
+      docs.aggregate([
+        { $match: { deleted: false } },
+        { $group: { _id: "$collection", sample: { $topN: { n: SAMPLE_DOCS, sortBy: { updatedAt: -1 }, output: "$data" } } } },
+      ]).toArray(),
+    ]);
+    const sampleOf = new Map(samples.map((s) => [s._id as string, (s.sample as Document[]).filter((d) => d && typeof d === "object")]));
+    return groups.map((g) => {
+      // _id (the document id) and _owner come from App Data itself, as the App view's preview shows them.
+      const fields = sampleColumns(sampleOf.get(g._id) ?? []).filter((c) => c.name !== "_id" && c.name !== "_owner");
+      const own = (name: string, type: string, pk: boolean): Column => ({ name, type, nullable: false, default: null, pk, unique: pk, fk: null, presence: 100 });
+      return {
+        name: g._id as string, kind: "collection" as const, rows: g.rows as number, bytes: g.bytes as number, users: g.users as number,
+        columns: [own("_id", "string", true), own("_owner", "string", false), ...fields],
+      };
+    });
+  });
+}
+
 async function mongoSchema(db: DatabaseRecord): Promise<Schema> {
   return withMongo(db, async (database) => {
     const infos = (await database.listCollections({}, { nameOnly: false }).toArray()).filter((c) => !c.name.startsWith("system."));
@@ -267,29 +343,7 @@ async function mongoSchema(db: DatabaseRecord): Promise<Schema> {
         isView ? Promise.resolve(null) : coll.estimatedDocumentCount(),
         coll.aggregate([{ $sample: { size: SAMPLE_DOCS } }]).toArray(),
       ]);
-      const seen = new Map<string, { types: Set<string>; n: number }>();
-      for (const doc of sample) {
-        for (const [k, v] of Object.entries(doc)) {
-          const e = seen.get(k) ?? { types: new Set<string>(), n: 0 };
-          let t = bsonType(v);
-          if (t === "array" && (v as unknown[]).length) t = `array<${bsonType((v as unknown[])[0])}>`;
-          e.types.add(t);
-          e.n++;
-          seen.set(k, e);
-        }
-      }
-      const columns: Column[] = [...seen.entries()]
-        .sort(([a], [b]) => (a === "_id" ? -1 : b === "_id" ? 1 : 0))
-        .map(([name, e]) => ({
-          name,
-          type: [...e.types].join(" | "),
-          nullable: e.n < sample.length || e.types.has("null"),
-          default: null,
-          pk: name === "_id",
-          unique: name === "_id",
-          fk: null,
-          presence: sample.length ? Math.round((e.n / sample.length) * 100) : 0,
-        }));
+      const columns = sampleColumns(sample);
       tables.push({ name: info.name, kind: isView ? "view" : "collection", rows: count, bytes: null, columns });
     }
 

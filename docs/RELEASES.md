@@ -15,6 +15,13 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.14.0 · Propeller
+
+The database of an App Data app has an **App view** in the Collections tab: it lists the app's own collections (such
+as `jobs` or `expenses`) with their documents, users, size and fields, and previews the documents as the app saved
+them, for all users or one. **Raw view** shows how App Data stores them (`documents` and `sequences`), as before.
+"Query this collection" opens the App view's query in the console. **Browse data** on an app's page opens the App view.
+
 ## v0.13.0 · Overcast
 
 **App Data**: storage for iPhone apps and websites, with no connection string or server key in the app. Create an app

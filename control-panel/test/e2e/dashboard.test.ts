@@ -302,6 +302,18 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
 
     await page.reload();
     await page.locator(".au-row", { hasText: "E2E phone" }).waitFor();
+
+    // Browse data opens the app's database in the App view: its own collection names and fields.
+    await page.click("#ap-browse");
+    await page.locator('#t-mode [data-mode="app"].active').waitFor();
+    await page.locator('.t-item[data-table="expenses"]').waitFor();
+    await page.locator("#t-preview pre.doc", { hasText: "amount: 9.5" }).waitFor();
+    await page.click('#t-mode [data-mode="raw"]');
+    await page.locator('.t-item[data-table="documents"]').waitFor();
+    await page.click('#t-mode [data-mode="app"]');
+    await page.locator('.t-item.active[data-table="expenses"]').waitFor();
+    await page.goBack();
+    await page.locator(".au-row", { hasText: "E2E phone" }).waitFor();
     await page.uncheck("#ap-registration");
     await page.click('#ap-settings button[type="submit"]');
     await page.locator("#ap-open", { hasText: "Closed" }).waitFor();

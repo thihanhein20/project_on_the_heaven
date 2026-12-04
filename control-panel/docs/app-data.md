@@ -405,6 +405,18 @@ Each app has its own limits, set on its page in the dashboard:
 
 Store files, such as receipt photos, in [file storage](storage.md) through your own backend, and keep only their paths in documents.
 
+## See the data
+
+**Browse data** on the app's page opens its MongoDB database in the dashboard. The **App view** lists the app's own collections, such as `expenses`, with their documents, users, fields and a preview, filtered by user if you like. Each document shows its fields as the app saved them, with `_id` (the document id) and `_owner` (the user).
+
+The **Raw view** shows how App Data stores them: every document of every user is in one MongoDB collection, `documents`, with the app's collection name in a `collection` field and the app's fields inside `data`. A second collection, `sequences`, counts each user's changes for [sync](#sync-between-devices). Query them in the **Query** tab, for example:
+
+```js
+db.documents.find({ collection: "expenses", deleted: false }).limit(20)
+```
+
+Change documents through the API rather than by editing them in the database, so that sizes, usage and sync stay right.
+
 ## Apps just for you
 
 If only you use the app, open it once on each of your devices and then turn off **Allow new users** on the app's page. New installs then get `403` from `register`, so nobody else can use your server's storage even if they find the App ID. Your devices keep working. Turn it back on to add a device.

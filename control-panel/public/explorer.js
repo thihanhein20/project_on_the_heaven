@@ -172,6 +172,15 @@ function bindCsv(container, baseName) {
 function initTables() {
   $("t-filter").addEventListener("input", () => renderTableList());
   $("t-refresh").addEventListener("click", () => renderTablesPane(true));
+  $("t-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mode]");
+    if (!b || (b.dataset.mode === "app") === inAppView()) return;
+    store.set("explorer.appView", b.dataset.mode === "app");
+    showTables(schemas.get(db.id));
+  });
+  $("t-detail").addEventListener("change", (e) => {
+    if (e.target.id === "t-owner") loadAppPreview(findTable(selected.get(selKey())), e.target.value);
+  });
   $("t-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-table]");
     if (b) selectTable(b.dataset.table);
@@ -182,7 +191,10 @@ function initTables() {
     const link = e.target.closest("[data-goto]");
     if (link) { e.preventDefault(); selectTable(link.dataset.goto); }
     const q = e.target.closest("[data-query-table]");
-    if (q) openInConsole(previewQuery(findTable(q.dataset.queryTable), 100), true);
+    if (q) {
+      const t = findTable(q.dataset.queryTable);
+      openInConsole(inAppView() ? appQuery(t, $("t-owner")?.value, 100) : previewQuery(t, 100), true);
+    }
     const qk = e.target.closest("[data-query-key]");
     if (qk) openInConsole(readCommand(findKey(qk.dataset.queryKey)), true);
   });
@@ -265,35 +277,67 @@ async function selectKey(key) {
   }
 }
 
-const findTable = (name) => schemas.get(db.id)?.tables.find((t) => t.name === name);
+// ---------- App Data databases: the app's own collections ("App view") or MongoDB's ("Raw view") ----------
+/** True while showing an App Data database by the app's own collection names. */
+const inAppView = () => !!schemas.get(db?.id)?.app && store.get("explorer.appView", true);
+/** The open table is remembered per database, and separately for the App view. */
+const selKey = () => (inAppView() ? `${db.id}:app` : db.id);
+const tablesOf = (schema) => (schema.app && inAppView() ? schema.app.tables : schema.tables);
+const findTable = (name) => {
+  const schema = schemas.get(db.id);
+  return schema && tablesOf(schema).find((t) => t.name === name);
+};
+
+/** All documents the app saved in one of its collections, shaped as the app sent them, newest first. */
+function appQuery(t, owner, n = 50) {
+  const match = `collection: ${JSON.stringify(t.name)}, deleted: false${owner ? `, owner: ${JSON.stringify(owner)}` : ""}`;
+  const meta = `{ _id: "$key", _owner: "$owner" }`; // first sets the field order, last wins over the app's own fields
+  return `db.documents.aggregate([
+  { $match: { ${match} } },
+  { $sort: { updatedAt: -1 } },
+  { $replaceWith: { $mergeObjects: [${meta}, "$data", ${meta}] } }
+]).limit(${n})`;
+}
 
 async function renderTablesPane(force = false) {
+  $("t-mode").hidden = true;
   if (db.engine === "redis") return renderKeysPane(force);
   $("t-list").innerHTML = `<p class="muted small pad">Loading…</p>`;
   try {
-    const schema = await loadSchema(force);
-    renderTableList();
-    const name = selected.get(db.id);
-    selectTable(schema.tables.some((t) => t.name === name) ? name : schema.tables[0]?.name);
+    showTables(await loadSchema(force));
   } catch (err) {
     $("t-list").innerHTML = "";
     $("t-detail").innerHTML = errorHtml(err);
   }
 }
 
+function showTables(schema) {
+  $("t-mode").hidden = !schema.app;
+  $("t-mode").querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", (b.dataset.mode === "app") === inAppView()));
+  renderTableList();
+  const tables = tablesOf(schema);
+  const name = selected.get(selKey());
+  selectTable(tables.some((t) => t.name === name) ? name : tables[0]?.name);
+}
+
 function renderTableList() {
   if (db.engine === "redis") return renderKeyList();
   const schema = schemas.get(db.id);
   if (!schema) return;
+  const tables = tablesOf(schema);
   const f = $("t-filter").value.trim().toLowerCase();
-  const list = schema.tables.filter((t) => t.name.toLowerCase().includes(f));
+  const list = tables.filter((t) => t.name.toLowerCase().includes(f));
   const noun = db.engine === "mongo" ? "collections" : "tables";
   $("t-list").innerHTML = list.length
-    ? list.map((t) => `<button class="t-item${t.name === selected.get(db.id) ? " active" : ""}" data-table="${esc(t.name)}">
+    ? list.map((t) => `<button class="t-item${t.name === selected.get(selKey()) ? " active" : ""}" data-table="${esc(t.name)}">
         <span class="t-name">${esc(t.name)}${t.kind === "view" ? ` <span class="badge tiny">view</span>` : ""}</span>
         <span class="t-count">${fmtCount(t)}</span></button>`).join("")
-    : `<p class="muted small pad">${schema.tables.length ? "No match." : `No ${noun} yet.`}</p>`;
-  if (!schema.tables.length) {
+    : `<p class="muted small pad">${tables.length ? "No match." : `No ${noun} yet.`}</p>`;
+  if (!tables.length && inAppView()) {
+    $("t-detail").innerHTML = `<div class="empty-state"><h2>No documents yet</h2>
+      <p class="muted">The app <a href="#apps/${esc(schema.app.id)}">${esc(schema.app.name)}</a> hasn't saved anything yet.
+      Its collections appear here when it saves its first document through App Data.</p></div>`;
+  } else if (!tables.length) {
     $("t-detail").innerHTML = `<div class="empty-state"><h2>No ${noun} yet</h2>
       <p class="muted">Create one in the <a href="#databases/${db.id}/query">Query</a> tab, for example:</p>
       <pre class="doc">${esc(db.engine === "mongo"
@@ -304,11 +348,12 @@ function renderTableList() {
 
 async function selectTable(name) {
   if (!name) return;
-  selected.set(db.id, name);
+  selected.set(selKey(), name);
   renderTableList();
   const schema = schemas.get(db.id);
   const t = findTable(name);
   if (!t) return;
+  if (inAppView()) return selectAppTable(t, schema.app);
   const mongo = db.engine === "mongo";
   const outgoing = schema.relations.filter((r) => r.from.table === t.name);
   const incoming = schema.relations.filter((r) => r.to.table === t.name);
@@ -346,9 +391,47 @@ async function selectTable(name) {
 
   try {
     const data = await runQueryRaw(previewQuery(t));
-    if (selected.get(db.id) !== name) return; // user clicked elsewhere meanwhile
+    if (selected.get(selKey()) !== name) return; // user clicked elsewhere meanwhile
     $("t-preview").innerHTML = resultsHtml(data);
     bindCsv($("t-preview"), t.name);
+  } catch (err) {
+    $("t-preview").innerHTML = errorHtml(err);
+  }
+}
+
+function selectAppTable(t, app) {
+  const users = app.users.length > 1
+    ? `<label class="t-owner">User <select id="t-owner"><option value="">All users</option>${app.users.map((u) =>
+        `<option value="${esc(u.id)}">${esc(u.label || "Unnamed")} · ${esc(u.id.slice(0, 8))}</option>`).join("")}</select></label>`
+    : "";
+  $("t-detail").innerHTML = `
+    <div class="t-head">
+      <div><h2>${esc(t.name)}</h2>
+        <span class="muted small">${fmtCount(t)} ${t.rows === 1 ? "document" : "documents"} · ${t.users.toLocaleString()} ${t.users === 1 ? "user" : "users"} · ${fmtBytes(t.bytes)}</span></div>
+      <button class="primary small-btn" data-query-table="${esc(t.name)}">Query this collection</button>
+    </div>
+    <p class="muted small">Saved by the app <a href="#apps/${esc(app.id)}">${esc(app.name)}</a> through App Data. <code>_id</code> is the
+      document's id and <code>_owner</code> the user who saved it; the other fields are the app's own, from a sample of up to 50 documents.
+      <b>Raw view</b> shows how they are stored.</p>
+    <div class="grid-wrap"><table class="data-grid cols">
+      <thead><tr><th>Field</th><th>Type</th><th>Seen in</th><th>Keys</th></tr></thead>
+      <tbody>${t.columns.map((c) => `<tr>
+        <td><b>${esc(c.name)}</b></td><td><code>${esc(c.type)}</code></td><td>${c.presence}%</td>
+        <td class="keys">${c.pk ? `<span class="key pk" title="The document's id, unique for each user">ID</span>` : ""}</td></tr>`).join("")}</tbody>
+    </table></div>
+    <div class="t-preview-head"><h3>Data preview</h3>${users}</div>
+    <div id="t-preview"><p class="muted small">Loading…</p></div>`;
+  return loadAppPreview(t, "");
+}
+
+async function loadAppPreview(t, owner) {
+  if (!t) return;
+  const name = t.name;
+  $("t-preview").innerHTML = `<p class="muted small">Loading…</p>`;
+  try {
+    const data = await runQueryRaw(appQuery(t, owner));
+    if (selected.get(selKey()) !== name || ($("t-owner")?.value ?? "") !== (owner ?? "")) return; // changed meanwhile
+    $("t-preview").innerHTML = resultsHtml(data);
   } catch (err) {
     $("t-preview").innerHTML = errorHtml(err);
   }
