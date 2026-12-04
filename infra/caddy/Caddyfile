@@ -7,5 +7,18 @@
 		output stdout
 		format json
 	}
-	reverse_proxy panel:8080
+	# A deploy restarts the dashboard for a few seconds (longer when a database restarts too). Instead of
+	# failing, hold each request and keep trying until it is back, for up to 30 seconds.
+	reverse_proxy panel:8080 {
+		lb_try_duration 30s
+		lb_try_interval 500ms
+	}
+	# Still down after that: a page that says Heaven is updating and reloads itself, not a bare error.
+	handle_errors 502 503 504 {
+		root * /etc/caddy
+		rewrite * /updating.html
+		header Cache-Control no-store
+		header Retry-After 10
+		file_server
+	}
 }

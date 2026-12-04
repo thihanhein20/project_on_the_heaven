@@ -17,7 +17,7 @@ echo "docker $*" >> "$FAKE_LOG"
 case "$*" in
   "info") exit 0 ;;
   "compose version") echo "Docker Compose version v2" ;;
-  "compose ps -q postgres") [ "${FAKE_RUNNING:-0}" = 1 ] && echo abc123 ;;
+  "compose ps -q postgres"|"compose ps -q caddy") [ "${FAKE_RUNNING:-0}" = 1 ] && echo abc123 ;;
   compose\ up*)
     # The "release" decides if it is healthy: a file named BROKEN in the deploy dir simulates a bad build.
     if [ -f BROKEN ]; then echo down > "$FAKE_HEALTH_FILE"; else echo up > "$FAKE_HEALTH_FILE"; fi ;;
@@ -65,6 +65,13 @@ if run activate r2 >/dev/null 2>&1; then fail "broken release should fail"; else
 [ ! -f "$SERVER/BROKEN" ] && [ "$(cat "$SERVER/.deployed-revision")" = r1 ] && [ "$(cat "$FAKE_HEALTH_FILE")" = up ] \
   && pass "rolled back to r1 and healthy again" || fail "rollback did not restore r1"
 [ -f "$SERVER/.env" ] && pass ".env survives deploys and rollbacks" || fail ".env was lost"
+
+release
+# 5. With Caddy running, it loads the new settings after the build and before anything restarts
+: > "$FAKE_LOG"
+FAKE_RUNNING=1 run activate r3 >/dev/null
+order=$(grep -n -e "compose build" -e "caddy reload" -e "compose up" "$FAKE_LOG" | cut -d: -f2 | awk '{print $3}' | tr '\n' ' ')
+[ "$order" = "build exec up " ] && pass "build, then reload Caddy, then restart" || fail "wrong order: $order"
 
 echo
 [ "$fails" -eq 0 ] && echo "all deploy tests passed" || { echo "$fails deploy test(s) failed"; exit 1; }

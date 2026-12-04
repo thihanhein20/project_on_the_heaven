@@ -21,6 +21,10 @@ Fixes "log out after inactivity" not logging out: moving the mouse over the dash
 Heaven open beside another app it could stay logged in for hours. Now only clicks, typing, touch and scrolling the
 focused window count, as the setting says.
 
+The site no longer shows errors during a deploy. While the dashboard restarts, Caddy holds each request and retries
+for up to 30 seconds, so pages load a little slower instead of failing. If it takes longer, a "Heaven is updating" page
+reloads itself until the dashboard is back. The new release is built before anything stops.
+
 ## v0.12.0 · Monsoon
 
 MongoDB accepts TLS connections only, so its port can be opened to the internet safely. The "from the same server"

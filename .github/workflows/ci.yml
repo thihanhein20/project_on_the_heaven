@@ -111,6 +111,26 @@ jobs:
           set -a; . ../.env; set +a
           BASE_URL=http://localhost:8080 npm run test:integration
 
+      - name: Caddy holds requests while the dashboard restarts (deploys)
+        run: |
+          docker compose up -d caddy
+          for i in $(seq 1 30); do curl -fsSk https://localhost/healthz >/dev/null && break; sleep 1; done
+          curl -fsSk https://localhost/healthz >/dev/null || { echo "::error::Caddy did not serve the dashboard"; exit 1; }
+          # A short restart, like a deploy: the request waits for the dashboard instead of failing.
+          docker compose stop panel
+          (sleep 8; docker compose start panel) &
+          curl -fsSk --max-time 45 https://localhost/healthz >/dev/null || { echo "::error::A request during a restart failed"; exit 1; }
+          wait
+          # Down for longer than Caddy waits: the "Heaven is updating" page, with an error status.
+          docker compose stop panel
+          code=$(curl -sk -o updating.html -w '%{http_code}' --max-time 45 https://localhost/)
+          docker compose start panel
+          echo "status while down: $code"
+          [ "$code" = 502 ] && grep -q "Heaven is updating" updating.html || { echo "::error::No updating page"; head -c 300 updating.html; exit 1; }
+          rm -f updating.html
+          for i in $(seq 1 60); do curl -fsS http://localhost:8080/healthz >/dev/null && exit 0; sleep 1; done
+          echo "::error::Panel did not come back"; exit 1
+
       - name: Install Chromium for browser tests
         working-directory: control-panel
         run: npx playwright install --with-deps chromium
