@@ -4,7 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Heaven</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="theme-color" content="#0b1630" />
   <script>
@@ -40,6 +41,7 @@
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.7.7 2.8 2.4 3 5.2"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.2-7.5 9.5-4.4-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12.2l2.2 2.2 4.3-4.4"/></symbol>
+    <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l9 15.5H3zM12 10.5v4M12 17.5h.01"/></symbol>
   </svg>
 
@@ -109,12 +111,13 @@
   <div id="app-view" hidden>
     <aside class="sidebar">
       <div class="brand">
-        <img class="logo-mark small" src="/logo.svg" alt="" />
+        <img class="logo-mark small" src="/favicon.svg" alt="" />
         <span>Heaven</span>
       </div>
       <nav class="tabs" aria-label="Sections">
         <a href="#databases" data-perm="databases.view"><svg class="ic"><use href="#i-db"/></svg><span>Databases</span></a>
         <a href="#storage" data-perm="buckets.view"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></a>
+        <a href="#apps" data-perm="apps.view"><svg class="ic"><use href="#i-apps"/></svg><span>Apps</span></a>
         <a href="#server" data-perm="server.view"><svg class="ic"><use href="#i-server"/></svg><span>Server</span></a>
         <a href="#activity" data-perm="activity.view"><svg class="ic"><use href="#i-history"/></svg><span>Activity</span></a>
         <a href="#team" data-perm="users.manage"><svg class="ic"><use href="#i-users"/></svg><span>Team</span></a>
@@ -379,6 +382,95 @@
         </div>
       </main>
 
+      <!-- ================= Apps (App Data API) ================= -->
+      <main class="container" id="tab-apps" hidden>
+        <div id="apps-home">
+          <header class="page-header">
+            <div>
+              <h1>Apps</h1>
+              <p class="subtitle">A data API for phone apps and websites. They keep each user's data here without ever holding a database password.</p>
+            </div>
+            <button class="primary" data-open="create-app-dialog" data-perm="apps.manage"><svg class="ic"><use href="#i-plus"/></svg>New app</button>
+          </header>
+          <div id="app-list" class="grid"></div>
+          <div id="apps-empty" class="empty-card" hidden>
+            <span class="empty-icon"><svg class="ic"><use href="#i-apps"/></svg></span>
+            <h3>No apps yet</h3>
+            <p class="muted">Create one for your iPhone app or website. It gets an App ID to put in the app, and its own private MongoDB database.</p>
+            <button class="primary" data-open="create-app-dialog" data-perm="apps.manage"><svg class="ic"><use href="#i-plus"/></svg>New app</button>
+          </div>
+          <p id="apps-error" class="error" role="alert"></p>
+        </div>
+
+        <div id="app-page" hidden>
+          <div class="page-head">
+            <a href="#apps" class="back"><svg class="ic"><use href="#i-back"/></svg>Apps</a>
+            <div class="title-row">
+              <h1 id="ap-name"></h1>
+              <span id="ap-open" class="badge"></span>
+            </div>
+          </div>
+          <div class="stat-row" id="ap-stats"></div>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Connect your app</h2>
+                <p class="muted small">Put the App ID and API address in your app. Neither is a secret. Each install registers once and keeps its own key in the Keychain.</p>
+              </div>
+              <div class="panel-actions">
+                <a class="button small-btn ghost" href="/docs/app-data" target="_blank" rel="noopener"><svg class="ic"><use href="#i-book"/></svg>Guide &amp; Swift example</a>
+                <a class="button small-btn ghost" id="ap-browse"><svg class="ic"><use href="#i-table"/></svg>Browse data</a>
+              </div>
+            </div>
+            <div class="conn">
+              <label>App ID</label>
+              <div class="conn-row"><code id="ap-id"></code><button data-copy-app="ap-id">Copy</button></div>
+              <label>API address</label>
+              <div class="conn-row"><code id="ap-url"></code><button data-copy-app="ap-url">Copy</button></div>
+            </div>
+          </section>
+
+          <section class="panel" data-perm="apps.manage">
+            <div class="panel-head">
+              <div>
+                <h2>Users and limits</h2>
+                <p class="muted small">Limits apply to every user of this app. Requests over a limit get an error the app can show.</p>
+              </div>
+            </div>
+            <form id="ap-settings">
+              <label class="check toggle-row"><input type="checkbox" id="ap-registration" />
+                <span><b>Allow new users</b><small>Turn off once your own devices are registered, and nobody else can start using the app's storage.</small></span></label>
+              <div class="limit-grid">
+                <label>Users at most<input id="ap-max-users" type="number" min="1" required /></label>
+                <label>Storage per user (MB)<input id="ap-max-mb" type="number" min="0.01" step="0.01" required /></label>
+                <label>Largest document (KB)<input id="ap-max-doc" type="number" min="1" max="1024" required /></label>
+                <label>Requests per minute per user<input id="ap-rpm" type="number" min="1" required /></label>
+              </div>
+              <p id="ap-settings-error" class="error" role="alert"></p>
+              <div class="row-buttons"><button type="submit" class="primary">Save</button></div>
+            </form>
+          </section>
+
+          <div class="section-head"><h2>Users</h2><span id="ap-users-note" class="muted small"></span></div>
+          <section class="panel flush"><div id="ap-users"></div></section>
+
+          <section class="panel danger-zone" data-perm="apps.manage">
+            <div class="panel-head">
+              <div>
+                <h2>Delete app</h2>
+                <p class="muted small">Deletes the app, every user's key and all their data, and its MongoDB database. Installed apps stop working.</p>
+              </div>
+            </div>
+            <form id="ap-delete-form" class="delete-form">
+              <input id="ap-confirm" placeholder="Type the app name to confirm" autocomplete="off" />
+              <button type="submit" class="danger">Delete app</button>
+            </form>
+            <p id="ap-error" class="error" role="alert"></p>
+          </section>
+        </div>
+      </main>
+
       <!-- ================= Team ================= -->
       <main class="container" id="tab-team" hidden>
         <header class="page-header">
@@ -556,6 +648,25 @@
       <div class="modal-actions">
         <button type="button" class="ghost" data-close>Cancel</button>
         <button type="submit" class="primary">Create database</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New app -->
+  <dialog id="create-app-dialog" class="modal">
+    <form id="app-form">
+      <div class="modal-head">
+        <h2>New app</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <label class="field-label" for="app-name">App ID</label>
+      <input id="app-name" placeholder="expenses" pattern="[a-z][a-z0-9_]{1,29}" required
+             title="2-30 characters: lowercase letters, digits and _, starting with a letter" />
+      <p class="hint">Lowercase letters, digits and <code>_</code>. It's in the API address, and the data goes in a MongoDB database <code>app_&lt;id&gt;</code>.</p>
+      <p id="app-create-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary">Create app</button>
       </div>
     </form>
   </dialog>

@@ -20,13 +20,14 @@ import javascript from "highlight.js/lib/languages/javascript";
 import json from "highlight.js/lib/languages/json";
 import python from "highlight.js/lib/languages/python";
 import sql from "highlight.js/lib/languages/sql";
+import swift from "highlight.js/lib/languages/swift";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
 import { Marked, type Tokens } from "marked";
 import { config } from "./config.js";
 import { release } from "./release.js";
 
-for (const [name, lang] of Object.entries({ bash, go, javascript, json, python, sql, typescript, yaml })) hljs.registerLanguage(name, lang);
+for (const [name, lang] of Object.entries({ bash, go, javascript, json, python, sql, swift, typescript, yaml })) hljs.registerLanguage(name, lang);
 hljs.registerAliases(["sh", "shell", "curl"], { languageName: "bash" });
 hljs.registerAliases(["js", "mjs", "node"], { languageName: "javascript" });
 hljs.registerAliases(["ts"], { languageName: "typescript" });
@@ -37,13 +38,14 @@ export const NAV: { section: string; pages: string[] }[] = [
   { section: "Get started", pages: ["overview", "quickstart", "for-ai-agents"] },
   { section: "Databases", pages: ["databases", "postgresql", "mongodb", "redis"] },
   { section: "File storage", pages: ["storage", "storage-api"] },
+  { section: "Apps", pages: ["app-data"] },
   { section: "Reference", pages: ["management-api", "errors-and-limits"] },
 ];
 
 const LANG_LABEL: Record<string, string> = {
   bash: "Shell", sh: "Shell", shell: "Shell", curl: "curl", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript",
   typescript: "TypeScript", py: "Python", python: "Python", go: "Go", json: "JSON", yaml: "YAML", yml: "YAML", sql: "SQL",
-  text: "Text", http: "HTTP",
+  text: "Text", http: "HTTP", swift: "Swift",
 };
 const CALLOUTS: Record<string, string> = { NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warning" };
 
@@ -170,7 +172,8 @@ function pageHtml(pages: DocPage[], page: DocPage): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${esc(page.title)} · Heaven Docs</title>
 <meta name="description" content="${esc(page.description)}" />
-<link rel="icon" href="/logo.svg" type="image/svg+xml" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="/favicon.ico" sizes="any" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="alternate" type="text/markdown" href="/docs/${page.slug}.md" title="This page as Markdown" />
 <link rel="stylesheet" href="/docs-assets/docs.css?v={{VERSION}}" />
@@ -181,7 +184,7 @@ function pageHtml(pages: DocPage[], page: DocPage): string {
 <a class="skip" href="#content">Skip to content</a>
 <header class="topbar">
   <button type="button" class="menu-btn" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><span></span></button>
-  <a class="brand" href="/docs/overview"><img src="/logo.svg" alt="" width="28" height="28" /><span>Heaven <b>Docs</b></span></a>
+  <a class="brand" href="/docs/overview"><img src="/favicon.svg" alt="" width="28" height="28" /><span>Heaven <b>Docs</b></span></a>
   <div class="search">
     <input id="search" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" />
     <kbd class="search-key">/</kbd>

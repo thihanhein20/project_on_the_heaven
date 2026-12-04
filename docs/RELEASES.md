@@ -15,6 +15,19 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.13.0 · Overcast
+
+**App Data**: storage for iPhone apps and websites, with no connection string or server key in the app. Create an app
+on the new **Apps** page and it gets a private MongoDB database. Each install registers once at
+`/data/v1/<app>/register` and gets its own secret key for the Keychain; it can then save, read, list and delete its own
+JSON documents, and other devices catch up with a "changes since" sync. Each app has limits for users, storage per
+user, document size and requests per minute, and can stop accepting new users once your own devices are in. The Apps
+page shows each user's storage and when they were last seen, and can block or delete them. New permissions
+`apps.view` and `apps.manage` for roles. The docs have a new App Data page with Swift and JavaScript clients.
+
+The **new logo**: a blue rounded tile with white cloud bars and a gold status light, in the sidebar, login page, docs,
+browser tab and home-screen icon. The full logo kit is in `brand/`.
+
 ## v0.12.1 · Nimbus
 
 Fixes "log out after inactivity" not logging out: moving the mouse over the dashboard counted as activity, so with

@@ -92,6 +92,27 @@ A bucket looks like this:
 }
 ```
 
+## Apps
+
+Apps for [App Data](app-data.md). Each app's data is in its own MongoDB database, `app_<name>`, which appears on the Databases page but can only be deleted here.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/api/apps` | List apps with their users, documents and storage |
+| `POST` | `/api/apps` | Create one: `{"name": "expenses"}`. 2 to 30 characters: `a`-`z`, `0`-`9` and `_`, starting with a letter |
+| `GET` | `/api/apps/<id>` | One app, with its API URL, limits, defaults and highest allowed limits |
+| `PATCH` | `/api/apps/<id>` | `{"registrationOpen": false}` and/or `{"limits": {"maxUsers": 5, "maxBytesPerUser": 52428800, "maxDocBytes": 262144, "requestsPerMinute": 120}}` |
+| `GET` | `/api/apps/<id>/users?limit=50&offset=0` | Users, most recently active first: `{"users": [...], "total": 3}` |
+| `PATCH` | `/api/apps/<id>/users/<userId>` | Block or unblock: `{"blocked": true}` |
+| `DELETE` | `/api/apps/<id>/users/<userId>` | Delete a user and everything they stored |
+| `DELETE` | `/api/apps/<id>` | Delete the app, its users and its database: `{"confirm": "<name>"}` |
+
+```bash tab="curl"
+curl -X POST "{{BASE_URL}}/api/apps" \
+  -H "Authorization: Bearer $HEAVEN_ADMIN" -H "Content-Type: application/json" \
+  -d '{"name": "expenses"}'
+```
+
 ## Activity
 
 `POST /api/activity` adds an entry to the dashboard's Activity page, for your own scripts (backups, cron jobs):
@@ -102,7 +123,7 @@ curl -X POST "{{BASE_URL}}/api/activity" \
   -d '{"kind": "report.finished", "level": "info", "message": "Nightly report sent"}'
 ```
 
-`kind` looks like `name.event` in lowercase. `level` is `info`, `warn` or `error`. Kinds that start with `auth`, `database`, `bucket`, `server`, `account`, `role` or `settings` are reserved for Heaven.
+`kind` looks like `name.event` in lowercase. `level` is `info`, `warn` or `error`. Kinds that start with `auth`, `database`, `bucket`, `app`, `server`, `account`, `role` or `settings` are reserved for Heaven.
 
 `GET /api/activity?limit=50&filter=problems` reads the history.
 

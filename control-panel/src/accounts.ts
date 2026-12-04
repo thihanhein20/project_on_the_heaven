@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   "buckets.write": "Upload, move and delete files",
   "buckets.create": "Create new buckets",
   "buckets.manage": "See and replace a bucket's API key, change visibility, delete buckets",
+  "apps.view": "See apps, their users and usage",
+  "apps.manage": "Create and delete apps, change their limits, block or delete their users",
   "server.view": "See the Server page (disk, memory, sizes, backups)",
   "activity.view": "See the Activity history",
   "users.manage": "Manage accounts and roles",

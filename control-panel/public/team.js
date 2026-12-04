@@ -13,11 +13,12 @@ const PERM_NAMES = {
   "databases.view": "View", "databases.credentials": "See passwords", "databases.query": "Query & browse",
   "databases.create": "Create", "databases.rotate": "Rotate passwords", "databases.delete": "Delete",
   "buckets.view": "View & download", "buckets.write": "Upload & change files", "buckets.create": "Create",
-  "buckets.manage": "API keys & settings", "server.view": "Server page", "activity.view": "Activity",
+  "buckets.manage": "API keys & settings", "apps.view": "View apps & users", "apps.manage": "Create, limit & delete",
+  "server.view": "Server page", "activity.view": "Activity",
   "users.manage": "Accounts & roles",
 };
-const GROUPS = [["Databases", "databases."], ["Storage", "buckets."], ["Other", ""]];
-const groupOf = (perm) => (perm.startsWith("databases.") ? "databases." : perm.startsWith("buckets.") ? "buckets." : "");
+const GROUPS = [["Databases", "databases."], ["Storage", "buckets."], ["Apps", "apps."], ["Other", ""]];
+const groupOf = (perm) => ["databases.", "buckets.", "apps."].find((g) => perm.startsWith(g)) ?? "";
 
 function ago(date) {
   if (!date) return "never";

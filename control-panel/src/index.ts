@@ -6,6 +6,8 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import { ensureFirstSuperAdmin, migrateAccounts } from "./accounts.js";
 import { migrateActivity, record, setActivityLogger } from "./activity.js";
+import { registerAppRoutes } from "./app-routes.js";
+import { closeAppClients, migrateApps } from "./appdata.js";
 import { registerAuthRoutes } from "./auth-routes.js";
 import { registerDocsRoutes } from "./docs.js";
 import { config } from "./config.js";
@@ -46,12 +48,14 @@ await registerAuthRoutes(app);
 await registerRoutes(app);
 await registerStorageRoutes(app);
 await registerTeamRoutes(app);
+await registerAppRoutes(app);
 await registerDocsRoutes(app);
 
 // Postgres may still be starting when the container comes up.
 for (let attempt = 1; ; attempt++) {
   try {
     await migrate();
+    await migrateApps();
     await migrateActivity();
     await migrateAccounts();
     const first = await ensureFirstSuperAdmin();
@@ -77,6 +81,7 @@ const shutdown = async () => {
   stopMonitor();
   stopSystemMonitor();
   await app.close();
+  await closeAppClients();
   await closeEngines();
   await meta.end();
   process.exit(0);

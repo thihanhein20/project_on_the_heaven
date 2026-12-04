@@ -48,8 +48,13 @@ test("logo and app icons are served", async () => {
   const png = await fetch(`${BASE}/apple-touch-icon.png`);
   assert.equal(png.status, 200);
   assert.equal(png.headers.get("content-type"), "image/png");
+  const favicon = await call("GET", "/favicon.svg");
+  assert.equal(favicon.status, 200);
+  assert.match(favicon.text, /fill="#2F6FED"/); // the brand's sky blue
+  const ico = await fetch(`${BASE}/favicon.ico`);
+  assert.equal(ico.status, 200);
   const page = await call("GET", "/");
-  assert.match(page.text, /rel="icon" href="\/logo.svg"/);
+  assert.match(page.text, /rel="icon" href="\/favicon.svg"/);
 });
 
 describe("authentication", () => {
@@ -784,5 +789,212 @@ describe("public documentation", () => {
     for (const secret of [process.env.ADMIN_PASSWORD, process.env.SECRET_KEY, process.env.POSTGRES_PASSWORD, process.env.MONGO_ROOT_PASSWORD, process.env.REDIS_PASSWORD]) {
       if (secret) assert.ok(!full.text.includes(secret));
     }
+  });
+});
+
+describe("App Data API", () => {
+  const name = `t${RUN}`.replace(/[^a-z0-9_]/g, "").slice(0, 30);
+  let appId = "";
+  let databaseId = "";
+  const data = (path: string, method = "GET", opts: { json?: unknown; key?: string; headers?: Record<string, string> } = {}) =>
+    call(method, `/data/v1/${name}${path}`, { json: opts.json, headers: { ...(opts.key ? { Authorization: `Bearer ${opts.key}` } : {}), ...opts.headers } });
+  const register = async (label?: string) => {
+    const r = await data("/register", "POST", { json: label ? { label } : {} });
+    assert.equal(r.status, 201, r.text);
+    assert.match(r.body.secret, /^hv_[A-Za-z0-9_-]{40,}$/);
+    return r.body as { userId: string; secret: string };
+  };
+
+  before(async () => {
+    const r = await admin("POST", "/api/apps", { name });
+    assert.equal(r.status, 201, r.text);
+    appId = r.body.id;
+    databaseId = r.body.databaseId;
+    assert.equal(r.body.apiUrl, `${BASE}/data/v1/${name}`);
+  });
+  after(async () => {
+    if (appId) await admin("DELETE", `/api/apps/${appId}`, { confirm: name });
+  });
+
+  test("the app has its own MongoDB database, which can't be deleted from the Databases page", async () => {
+    const db = await admin("GET", `/api/databases/${databaseId}`);
+    assert.equal(db.status, 200);
+    assert.equal(db.body.name, `app_${name}`);
+    assert.equal(db.body.engine, "mongo");
+    const del = await admin("DELETE", `/api/databases/${databaseId}`, { confirm: `app_${name}` });
+    assert.equal(del.status, 409);
+    assert.match(del.body.error, /Apps page/);
+  });
+
+  test("requests need a key from register", async () => {
+    assert.equal((await data("/me")).status, 401);
+    assert.equal((await data("/me", "GET", { key: "hv_not-a-real-key-at-all-0000000000000000000000" })).status, 401);
+    assert.equal((await call("GET", "/data/v1/no_such_app_here/me")).status, 404);
+  });
+
+  test("a user stores, reads, lists and deletes their own documents", async () => {
+    const { secret, userId } = await register("Test iPhone");
+    const me = await data("/me", "GET", { key: secret });
+    assert.equal(me.status, 200, me.text);
+    assert.equal(me.body.userId, userId);
+    assert.equal(me.body.label, "Test iPhone");
+
+    const put = await data("/collections/expenses/e1", "PUT", { key: secret, json: { amount: 12.5, category: "food", tags: ["lunch"], at: "2026-12-04" } });
+    assert.equal(put.status, 200, put.text);
+    assert.equal(put.body.id, "e1");
+    assert.deepEqual(put.body.data, { amount: 12.5, category: "food", tags: ["lunch"], at: "2026-12-04" });
+    await data("/collections/expenses/e2", "PUT", { key: secret, json: { amount: 3 } });
+    // Replacing a document keeps one copy.
+    await data("/collections/expenses/e1", "PUT", { key: secret, json: { amount: 13 } });
+
+    const got = await data("/collections/expenses/e1", "GET", { key: secret });
+    assert.deepEqual(got.body.data, { amount: 13 });
+    const list = await data("/collections/expenses?limit=1", "GET", { key: secret });
+    assert.deepEqual(list.body.documents.map((d: any) => d.id), ["e1"]);
+    assert.equal(list.body.next, "e1");
+    const page2 = await data("/collections/expenses?limit=1&after=e1", "GET", { key: secret });
+    assert.deepEqual(page2.body.documents.map((d: any) => d.id), ["e2"]);
+    assert.equal(page2.body.next, null);
+
+    assert.equal((await data("/collections/expenses/e2", "DELETE", { key: secret })).status, 200);
+    assert.equal((await data("/collections/expenses/e2", "GET", { key: secret })).status, 404);
+    assert.equal((await data("/collections/expenses/nope", "DELETE", { key: secret })).status, 404);
+    const usage = await data("/me", "GET", { key: secret });
+    assert.equal(usage.body.usage.documents, 1);
+    assert.ok(usage.body.usage.bytes > 0);
+  });
+
+  test("users can't see each other's documents", async () => {
+    const a = await register();
+    const b = await register();
+    await data("/collections/notes/shared-id", "PUT", { key: a.secret, json: { text: "A's secret" } });
+    assert.equal((await data("/collections/notes/shared-id", "GET", { key: b.secret })).status, 404);
+    assert.deepEqual((await data("/collections/notes", "GET", { key: b.secret })).body.documents, []);
+    // B writing the same id makes B's own document; A's is untouched.
+    await data("/collections/notes/shared-id", "PUT", { key: b.secret, json: { text: "B" } });
+    assert.deepEqual((await data("/collections/notes/shared-id", "GET", { key: a.secret })).body.data, { text: "A's secret" });
+    assert.deepEqual((await data("/changes", "GET", { key: b.secret })).body.changes.map((c: any) => c.data), [{ text: "B" }]);
+  });
+
+  test("changes since a cursor include updates and deletions, in order", async () => {
+    const { secret } = await register();
+    const k = { key: secret };
+    await data("/collections/expenses/x1", "PUT", { ...k, json: { n: 1 } });
+    await data("/collections/categories/c1", "PUT", { ...k, json: { name: "Food" } });
+    const first = await data("/changes?since=0", "GET", k);
+    assert.deepEqual(first.body.changes.map((c: any) => `${c.collection}/${c.id}`), ["expenses/x1", "categories/c1"]);
+    assert.equal(first.body.more, false);
+    const cursor = first.body.cursor;
+
+    await data("/collections/expenses/x1", "PUT", { ...k, json: { n: 2 } });
+    await data("/collections/categories/c1", "DELETE", k);
+    const next = await data(`/changes?since=${cursor}`, "GET", k);
+    assert.deepEqual(next.body.changes.map((c: any) => [c.id, c.deleted, c.data]), [["x1", false, { n: 2 }], ["c1", true, null]]);
+    const none = await data(`/changes?since=${next.body.cursor}`, "GET", k);
+    assert.deepEqual(none.body.changes, []);
+    assert.equal(none.body.cursor, next.body.cursor);
+    const paged = await data("/changes?since=0&limit=1", "GET", k);
+    assert.equal(paged.body.changes.length, 1);
+    assert.equal(paged.body.more, true);
+  });
+
+  test("bad input is refused with a clear error", async () => {
+    const { secret } = await register();
+    const k = { key: secret };
+    assert.equal((await data("/collections/expenses/e1", "PUT", { ...k, json: [1, 2] })).status, 400);
+    const op = await data("/collections/expenses/e1", "PUT", { ...k, json: { a: { $where: "1" } } });
+    assert.equal(op.status, 400);
+    assert.match(op.body.error, /\$/);
+    assert.equal((await data("/collections/expenses/e1", "PUT", { ...k, json: { "a.b": 1 } })).status, 400);
+    assert.equal((await data("/collections/9bad/e1", "PUT", { ...k, json: {} })).status, 400);
+    assert.equal((await data("/collections/expenses/bad%20id", "PUT", { ...k, json: {} })).status, 400);
+  });
+
+  test("limits: document size, storage per user, requests per minute", async () => {
+    const set = await admin("PATCH", `/api/apps/${appId}`, { limits: { maxDocBytes: 2048, maxBytesPerUser: 5000, requestsPerMinute: 1000 } });
+    assert.equal(set.status, 200, set.text);
+    const { secret } = await register();
+    const k = { key: secret };
+    const big = await data("/collections/files/f1", "PUT", { ...k, json: { blob: "x".repeat(3000) } });
+    assert.equal(big.status, 413);
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await data(`/collections/files/f${i}`, "PUT", { ...k, json: { blob: "x".repeat(1500) } })).status, 200);
+    }
+    const full = await data("/collections/files/f9", "PUT", { ...k, json: { blob: "x".repeat(1500) } });
+    assert.equal(full.status, 413);
+    assert.match(full.body.error, /Storage limit/);
+    // Replacing a document counts its new size, not both.
+    assert.equal((await data("/collections/files/f0", "PUT", { ...k, json: { blob: "y".repeat(1500) } })).status, 200);
+    // Deleting frees the space.
+    await data("/collections/files/f1", "DELETE", k);
+    assert.equal((await data("/collections/files/f9", "PUT", { ...k, json: { blob: "x".repeat(1500) } })).status, 200);
+
+    await admin("PATCH", `/api/apps/${appId}`, { limits: { requestsPerMinute: 3 } });
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) statuses.push((await data("/me", "GET", k)).status);
+    assert.ok(statuses.includes(429), `no 429 in ${statuses}`);
+    await admin("PATCH", `/api/apps/${appId}`, { limits: { maxDocBytes: 262144, maxBytesPerUser: 10485760, requestsPerMinute: 1000 } });
+  });
+
+  test("the owner can close registration, block a user and delete one", async () => {
+    const { secret, userId } = await register("To block");
+    await admin("PATCH", `/api/apps/${appId}`, { registrationOpen: false });
+    const closed = await data("/register", "POST", { json: {} });
+    assert.equal(closed.status, 403);
+    assert.equal((await data("/me", "GET", { key: secret })).status, 200); // existing users keep working
+    await admin("PATCH", `/api/apps/${appId}`, { registrationOpen: true });
+
+    assert.equal((await admin("PATCH", `/api/apps/${appId}/users/${userId}`, { blocked: true })).status, 200);
+    assert.equal((await data("/me", "GET", { key: secret })).status, 403);
+    await admin("PATCH", `/api/apps/${appId}/users/${userId}`, { blocked: false });
+    assert.equal((await data("/me", "GET", { key: secret })).status, 200);
+
+    const users = await admin("GET", `/api/apps/${appId}/users`);
+    assert.ok(users.body.users.some((u: any) => u.id === userId && u.label === "To block"));
+    assert.equal((await admin("DELETE", `/api/apps/${appId}/users/${userId}`)).status, 200);
+    assert.equal((await data("/me", "GET", { key: secret })).status, 401);
+  });
+
+  test("a user can delete themselves and all their data", async () => {
+    const { secret } = await register();
+    await data("/collections/expenses/e1", "PUT", { key: secret, json: { amount: 1 } });
+    assert.equal((await data("/me", "DELETE", { key: secret })).status, 200);
+    assert.equal((await data("/me", "GET", { key: secret })).status, 401);
+  });
+
+  test("websites can call it: CORS without cookies", async () => {
+    const pre = await call("OPTIONS", `/data/v1/${name}/collections/expenses/e1`, {
+      headers: { Origin: "https://example.com", "Access-Control-Request-Method": "PUT", "Access-Control-Request-Headers": "authorization,content-type" },
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-allow-origin"), "*");
+    assert.match(pre.headers.get("access-control-allow-headers") ?? "", /Authorization/);
+    const reg = await data("/register", "POST", { json: {}, headers: { Origin: "https://example.com" } });
+    assert.equal(reg.headers.get("access-control-allow-origin"), "*");
+    assert.equal(reg.headers.get("set-cookie"), null);
+  });
+
+  test("the dashboard lists the app with its usage", async () => {
+    const list = await admin("GET", "/api/apps");
+    const mine = list.body.find((a: any) => a.id === appId);
+    assert.ok(mine.stats.users >= 1);
+    assert.ok(mine.stats.documents >= 1);
+    const one = await admin("GET", `/api/apps/${appId}`);
+    assert.equal(one.body.name, name);
+    assert.ok(one.body.defaults && one.body.ceilings);
+    const bad = await admin("PATCH", `/api/apps/${appId}`, { limits: { maxDocBytes: 50 * 1024 * 1024 } });
+    assert.equal(bad.status, 400);
+  });
+
+  test("deleting the app removes its database and users", async () => {
+    const tmp = `${name.slice(0, 26)}_del`;
+    const created = await admin("POST", "/api/apps", { name: tmp });
+    assert.equal(created.status, 201, created.text);
+    const reg = await call("POST", `/data/v1/${tmp}/register`, { json: {} });
+    assert.equal(reg.status, 201);
+    assert.equal((await admin("DELETE", `/api/apps/${created.body.id}`, { confirm: "wrong" })).status, 400);
+    assert.equal((await admin("DELETE", `/api/apps/${created.body.id}`, { confirm: tmp })).status, 200);
+    assert.equal((await admin("GET", `/api/databases/${created.body.databaseId}`)).status, 404);
+    assert.equal((await call("GET", `/data/v1/${tmp}/me`, { headers: { Authorization: `Bearer ${reg.body.secret}` } })).status, 404);
   });
 });

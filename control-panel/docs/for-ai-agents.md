@@ -15,6 +15,7 @@ An agent cannot create accounts or read secrets by itself. Ask the person who ru
 | A Redis key prefix | The prefix shown on the Redis database's page, such as `cache:` | Your code or `REDIS_PREFIX` |
 | File storage | A bucket name and its API key (`hvn_...`) | `HEAVEN_BUCKET`, `HEAVEN_KEY` |
 | The server address | `{{BASE_URL}}` | `HEAVEN_URL` |
+| Storage for an iPhone app or a website with no backend | An app on the **Apps** page and its App ID | The app's code (the App ID is not a secret) |
 
 Ask for one database per app and purpose (for example `shop` and `shop_cache`), not one shared database.
 
@@ -27,7 +28,8 @@ Ask for one database per app and purpose (for example `shop` and `shop_cache`), 
 5. **Store file paths, not URLs.** Save the `path` returned by an upload (`avatars/42.png`). Build a public URL or ask for a temporary link when you need to show the file.
 6. **Private by default.** A private bucket needs the key or a signed link to download. Use [signed links](storage-api.md#create-a-temporary-link) to show private files to users.
 7. **Create tables and indexes with migrations in your app.** The database user owns its database and can create tables, collections and indexes. It cannot create other databases or users.
-8. **Handle errors.** Every error from the HTTP API is JSON: `{"error": "message"}` with a 4xx or 5xx status. Retry `5xx` and network errors with backoff. Don't retry `4xx`. See [Errors and limits](errors-and-limits.md).
+8. **Apps without a backend use App Data.** An iOS app or a static website must not contain a connection string, a bucket key or the server key. Use [App Data](app-data.md): each install registers, keeps its own key in the Keychain or `localStorage`, and can only reach its own documents.
+9. **Handle errors.** Every error from the HTTP API is JSON: `{"error": "message"}` with a 4xx or 5xx status. Retry `5xx` and network errors with backoff. Don't retry `4xx`. See [Errors and limits](errors-and-limits.md).
 
 ## Checklist for a new app
 

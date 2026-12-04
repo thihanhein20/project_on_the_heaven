@@ -5,6 +5,7 @@ import { lastActivity, listActivity, record } from "./activity.js";
 import { actorOf, forbidden, need, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
+import { appUsingDatabase } from "./appdata.js";
 import { getSchema, runQuery } from "./explorer.js";
 import { engines } from "./engines/index.js";
 import {
@@ -147,6 +148,8 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!db) return;
       const { confirm } = z.object({ confirm: z.string() }).parse(req.body ?? {});
       if (confirm !== db.name) return reply.code(400).send({ error: "Type the database name to confirm deletion" });
+      const owner = await appUsingDatabase(db.id);
+      if (owner) return reply.code(409).send({ error: `This database holds the data of the app ${owner.name}. Delete the app on the Apps page instead.` });
 
       await engines[db.engine].forget(db.id);
       await engines[db.engine].drop(db.name, db.username);
@@ -253,7 +256,7 @@ export async function registerRoutes(app: FastifyInstance) {
         details: z.record(z.string(), z.unknown()).optional(),
       }).safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? "Invalid input" });
-      if (/^(auth|database|bucket|server|account|role|settings)\./.test(body.data.kind)) {
+      if (/^(auth|database|bucket|server|account|role|settings|app)\./.test(body.data.kind)) {
         return reply.code(400).send({ error: "That kind is reserved for Heaven itself" });
       }
       await record({ ...body.data, ip: req.ip, actor: actorOf(req) });

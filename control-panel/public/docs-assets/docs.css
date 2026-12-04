@@ -74,7 +74,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 16.5px; white-space: nowrap; width: calc(var(--side) - 36px); }
 .brand:hover { text-decoration: none; }
-.brand img { border-radius: 7px; }
+.brand img { border-radius: 22%; }
 .brand b { font-weight: 600; color: var(--muted); }
 .search { position: relative; flex: 1; max-width: 520px; }
 .search input {

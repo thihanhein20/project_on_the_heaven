@@ -10,6 +10,7 @@ Heaven is a self-hosted personal cloud. It runs PostgreSQL, MongoDB and Redis da
 | **MongoDB** | A database with its own user and password | Any MongoDB driver, with a connection string |
 | **Redis** | A private key space (`name:*`) with its own user | Any Redis client, with a connection string |
 | **File storage** | A bucket with its own API key | An HTTP API: upload, download, list, delete, temporary links |
+| **App Data** | Storage for iPhone apps and websites, a private space per install | An HTTP API with a key each install gets by registering. No secrets in the app |
 | **Monitoring** | Every database is checked every 30 seconds | Response time, uptime and outages in the dashboard |
 
 Each database and bucket belongs to one project. A database user can only reach its own database, and a bucket key only works for its own bucket.
@@ -20,6 +21,7 @@ Each database and bucket belongs to one project. A database user can only reach 
 |---|---|
 | Dashboard and HTTP API | `{{BASE_URL}}` |
 | File storage API | `{{BASE_URL}}/storage/<bucket>/...` |
+| App Data API | `{{BASE_URL}}/data/v1/<app-id>/...` |
 | PostgreSQL | `{{DB_HOST}}:{{PG_PORT}}` (TLS) |
 | MongoDB | `{{DB_HOST}}:{{MONGO_PORT}}` (TLS) |
 | Redis | `{{DB_HOST}}:{{REDIS_PORT}}` (TLS) |
@@ -38,3 +40,4 @@ Each database and bucket belongs to one project. A database user can only reach 
 - [For AI agents](for-ai-agents.md): the rules a coding agent should follow when building on Heaven.
 - [PostgreSQL](postgresql.md), [MongoDB](mongodb.md) and [Redis](redis.md): driver examples.
 - [Storage API](storage-api.md): every file storage endpoint.
+- [App Data](app-data.md): store the data of iPhone apps and websites, with Swift and JavaScript examples.
