@@ -10,6 +10,7 @@ import { registerAuthRoutes } from "./auth-routes.js";
 import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
 import { meta, migrate } from "./meta.js";
+import { releaseLabel } from "./release.js";
 import { loadHealth, startMonitor } from "./monitor.js";
 import { registerRoutes } from "./routes.js";
 import { registerStorageRoutes } from "./storage-routes.js";
@@ -68,7 +69,7 @@ await loadHealth();
 const stopMonitor = startMonitor(app.log);
 const stopSystemMonitor = startSystemMonitor(app.log);
 await app.listen({ host: "0.0.0.0", port: config.port });
-await record({ kind: "server.started", message: "Heaven started" });
+await record({ kind: "server.started", message: `Heaven ${releaseLabel} started` });
 
 const shutdown = async () => {
   stopMonitor();

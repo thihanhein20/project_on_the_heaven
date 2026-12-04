@@ -4,7 +4,7 @@
  * On failure a screenshot is saved to test-results/.
  */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 
@@ -82,6 +82,11 @@ describe("dashboard", () => {
     await page.press("#password", "Enter");
     await page.locator("#home-stats .stat").first().waitFor();
     assert.equal(await page.locator("#home-stats .stat").count(), 4);
+  });
+
+  step("the sidebar shows the version and its nickname", async () => {
+    const r = JSON.parse(readFileSync(new URL("../../release.json", import.meta.url), "utf8"));
+    assert.equal((await page.locator("#release").textContent())?.trim(), `v${r.version} · ${r.name}`);
   });
 
   step("create a PostgreSQL database from the New database dialog", async () => {

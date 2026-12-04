@@ -1,0 +1,62 @@
+# Releases
+
+Every pull request is one release with a **version** and a **nickname**. The dashboard shows both at the
+bottom of the sidebar (and in **Your account** on phones), so you can tell which release a server is running.
+
+## Rules for each pull request
+
+1. Bump `version` in [`control-panel/release.json`](../control-panel/release.json):
+   - **minor** (`0.10.0` → `0.11.0`) for new features or visible changes
+   - **patch** (`0.10.0` → `0.10.1`) for a fix only
+2. Give it a new **nickname**: one word about the sky, flight or weather, following the alphabet
+   (after Z, start again at A). A nickname is never reused.
+3. Add a section at the **top** of the list below: `## v<version> · <Nickname>`.
+4. Start the pull request title with `v<version> “<Nickname>” — `.
+
+CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
+
+## v0.10.0 · Kite
+
+Shows the version and nickname at the bottom of the dashboard, in pull requests and in the deploy history.
+
+## v0.9.0 · Jetstream
+
+PR #10 (2026-12-04). Log out after inactivity (15 minutes by default), an easier-to-find 2FA setup and the
+account dialog fix.
+
+## v0.8.0 · Iris
+
+PR #9 (2026-12-03). Production basics: log rotation, off-server encrypted backups, server overview and activity
+history. Accounts with super admin, admin and custom roles, and two-factor login.
+
+## v0.7.0 · Halo
+
+PR #8 (2026-11-17). Redis as a third database engine.
+
+## v0.6.0 · Gleam
+
+PR #7 (2026-11-14). The Heaven logo.
+
+## v0.5.0 · Firmament
+
+PR #6 (2026-11-14). CI tests and automatic deployment.
+
+## v0.4.0 · Equinox
+
+PR #5 (2026-11-14). Dashboard redesign.
+
+## v0.3.1 · Drift
+
+PR #4 (2026-11-14). Fix dragging tables in the ER diagram.
+
+## v0.3.0 · Cirrus
+
+PR #3 (2026-11-14). Database explorer: tables, ER diagram and query console.
+
+## v0.2.0 · Breeze
+
+PR #2 (2026-11-14). GitHub Codespaces setup for testing Heaven in the cloud.
+
+## v0.1.0 · Aurora
+
+PR #1 (2026-11-14). The first release: self-hosted databases, file storage and latency monitoring.

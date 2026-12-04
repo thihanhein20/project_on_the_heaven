@@ -4,6 +4,7 @@
  * Every resource is created with a unique suffix and deleted at the end.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { MongoClient } from "mongodb";
 import pg from "pg";
@@ -70,6 +71,10 @@ describe("authentication", () => {
     assert.match(cookie, /HttpOnly/i);
     const session = await call("GET", "/api/session", { headers: { Cookie: cookie.split(";")[0] } });
     assert.equal(session.body.loggedIn, true);
+    // The running build reports the release from release.json; logged-out visitors don't see it.
+    const release = JSON.parse(readFileSync(new URL("../../release.json", import.meta.url), "utf8"));
+    assert.deepEqual(session.body.release, release);
+    assert.equal((await call("GET", "/api/session")).body.release, undefined);
   });
 
   test("security headers are set", async () => {
