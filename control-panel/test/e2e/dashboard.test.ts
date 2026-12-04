@@ -299,6 +299,9 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
       await p.locator("#idle-warning").waitFor({ state: "hidden" });
       await p.clock.fastForward("14:10");
       await p.locator("#idle-warning:not([hidden])").waitFor();
+      // The mouse passing over the window is not activity.
+      await p.mouse.move(300, 300);
+      await p.mouse.move(700, 500, { steps: 5 });
       await p.clock.fastForward("01:10");
       await p.locator("#login-view:not([hidden])").waitFor();
       await p.locator("#login-note", { hasText: "away for a while" }).waitFor();
