@@ -6,6 +6,7 @@ import {
   normalizeEmail, type Principal, resetTwoFactor, setPassword, totpSecretOf, type UserRow,
 } from "./accounts.js";
 import { record } from "./activity.js";
+import { release } from "./release.js";
 import {
   accountThrottle, actorOf, blockedReason, clearLoginFailures, issueTicket, loginBlocked, principalFromCookie,
   readTicket, recordLoginFailure, requireAuth, SESSION_COOKIE, setSessionCookie,
@@ -108,7 +109,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const p = await principalFromCookie(req);
     if (!p) return { loggedIn: false, reason: req.sessionEnded };
     const settings = await getSettings();
-    return { loggedIn: true, user: meView(p), gate: await blockedReason(p), require2fa: settings.require2fa, idleMinutes: settings.idleMinutes };
+    return { loggedIn: true, user: meView(p), gate: await blockedReason(p), require2fa: settings.require2fa, idleMinutes: settings.idleMinutes, release };
   });
 
   // ---- your own account (allowed even before changing a temporary password or setting up 2FA) ----

@@ -25,6 +25,16 @@ announce() {
   ( set -a; . ./.env; set +a; . scripts/lib/report.sh; report "$@" ) || true
 }
 
+# "v0.10.0 “Kite” " from control-panel/release.json (no Node on the server, so sed).
+release_label() {
+  local f=control-panel/release.json v n
+  [ -f "$f" ] || return 0
+  v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1)
+  n=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1)
+  [ -n "$v" ] && printf 'v%s “%s” ' "$v" "$n"
+  return 0
+}
+
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
     curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1 && return 0
@@ -60,11 +70,12 @@ case "$PHASE" in
       exit 1
     fi
 
-    log "building and starting release $REVISION"
+    LABEL="$(release_label)" # read now: a rollback puts the old release.json back
+    log "building and starting release ${LABEL}$REVISION"
     if docker compose up -d --build --remove-orphans && healthy; then
       echo "$REVISION" > .deployed-revision
       log "release $REVISION is live and healthy"
-      announce info deploy.finished "Deployed release ${REVISION:0:12}"
+      announce info deploy.finished "Deployed release ${LABEL}(${REVISION:0:12})"
       docker compose ps
       exit 0
     fi
@@ -78,7 +89,7 @@ case "$PHASE" in
       rsync -a --delete --exclude .env --exclude backups --exclude .previous .previous/ ./
       if docker compose up -d --build --remove-orphans && healthy; then
         log "rollback complete: the previous release is running again"
-        announce error deploy.rolled_back "Release ${REVISION:0:12} failed its health check, so the previous release was put back"
+        announce error deploy.rolled_back "Release ${LABEL}(${REVISION:0:12}) failed its health check, so the previous release was put back"
       else
         echo "::error::Rollback also failed: check the server by hand (docker compose logs)"
       fi

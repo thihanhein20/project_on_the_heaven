@@ -54,6 +54,7 @@ export async function enter() {
   idleLimitMs = (s.idleMinutes ?? 0) * 60_000;
   setMe(s.user);
   renderChip();
+  renderRelease(s.release);
   if (s.gate) return showGate(s.gate);
   views("app");
   onEnter();
@@ -194,6 +195,16 @@ function renderChip() {
   $("me-role").textContent = u.role.name;
   // A reminder until two-factor login is on (not for the server key, which has no profile).
   $("me-2fa").hidden = u.totpEnabled || u.kind !== "user";
+}
+
+/** "v0.11.0 · Kite" at the bottom of the sidebar. */
+function renderRelease(r) {
+  const el = $("release");
+  el.hidden = !r;
+  if (r) el.innerHTML = `v${esc(r.version)} · <b>${esc(r.name)}</b>`;
+  el.title = r ? `Heaven version ${r.version}, nicknamed “${r.name}”` : "";
+  // Phones hide the sidebar text, so "Your account" shows it too.
+  $("p-release").textContent = r ? `Heaven v${r.version} · ${r.name}` : "";
 }
 
 async function refreshMe() {

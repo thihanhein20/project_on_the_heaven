@@ -11,7 +11,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json ./
+COPY package.json release.json ./
 COPY public ./public
 # Uploaded files live here (mounted as a Docker volume).
 RUN mkdir -p /data/files && chown node:node /data/files
