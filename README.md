@@ -220,7 +220,7 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.11.0 · Lark**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.12.0 · Monsoon**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together
@@ -339,7 +339,7 @@ npm install
 npm run typecheck
 # run against the dockerized databases:
 docker compose up -d postgres mongo
-POSTGRES_HOST=localhost MONGO_HOST=localhost COOKIE_SECURE=false \
+POSTGRES_HOST=localhost MONGO_HOST=localhost MONGO_TLS=true COOKIE_SECURE=false \
   ADMIN_PASSWORD=... SECRET_KEY=... POSTGRES_USER=... POSTGRES_PASSWORD=... \
   MONGO_ROOT_USER=... MONGO_ROOT_PASSWORD=... npm run dev
 ```

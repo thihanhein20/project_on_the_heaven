@@ -365,7 +365,7 @@ function initDiagram() {
   $("er-reset").addEventListener("click", () => {
     if (!er) return;
     store.set(`heaven.er.${db.id}`, null);
-    er.positions = autoLayout(er.schema, er.sizes);
+    er.positions = autoLayout(er.schema, er.sizes, $("er").clientWidth);
     drawDiagram();
     fitZoom();
   });
@@ -394,8 +394,12 @@ function boxSize(t) {
   return { w: Math.round(Math.min(360, Math.max(180, longest))), h: BOX.header + Math.max(rows, 1) * BOX.row + BOX.pad };
 }
 
-/** Referenced ("parent") tables on the left, tables that point at them to the right. */
-function autoLayout(schema, sizes) {
+/**
+ * Referenced ("parent") tables on the left, tables that point at them to the right. Tables with no links
+ * at all go in a grid below, as wide as the view (`viewWidth`), so a database of unrelated MongoDB
+ * collections doesn't become one tall column that "Fit" shrinks until it can't be read.
+ */
+function autoLayout(schema, sizes, viewWidth = 0) {
   const out = new Map(schema.tables.map((t) => [t.name, new Set()]));
   const linked = new Set();
   for (const r of schema.relations) {
@@ -430,8 +434,6 @@ function autoLayout(schema, sizes) {
     if (!linked.has(t.name)) continue;
     (layers[layer.get(t.name)] ??= []).push(t.name);
   }
-  const loners = schema.tables.filter((t) => !linked.has(t.name)).map((t) => t.name);
-  if (loners.length) layers.push(loners);
 
   const positions = {};
   const neighbours = (name) => [...(out.get(name) ?? [])].concat(schema.relations.filter((r) => r.to.table === name).map((r) => r.from.table));
@@ -453,6 +455,23 @@ function autoLayout(schema, sizes) {
     }
     x += width + BOX.gapX;
   });
+
+  const loners = schema.tables.filter((t) => !linked.has(t.name)).map((t) => t.name).sort();
+  if (loners.length) {
+    const gap = 40; // no lines run between these, so they can sit closer together
+    const placed = Object.keys(positions);
+    const top = placed.length ? Math.max(...placed.map((n) => positions[n].y + sizes[n].h)) + BOX.gapY * 2 : 40;
+    const colW = Math.max(...loners.map((n) => sizes[n].w));
+    const width = Math.max(viewWidth || 1200, x - BOX.gapX + 40);
+    const cols = Math.max(1, Math.min(loners.length, Math.floor((width - 80 + gap) / (colW + gap))));
+    // Each box goes into the shortest column, which keeps the grid compact when boxes differ in height.
+    const heights = Array(cols).fill(top);
+    for (const n of loners) {
+      const c = heights.indexOf(Math.min(...heights));
+      positions[n] = { x: 40 + c * (colW + gap), y: heights[c] };
+      heights[c] += sizes[n].h + BOX.gapY;
+    }
+  }
   return positions;
 }
 
@@ -476,7 +495,7 @@ async function renderDiagram() {
   }
   const sizes = Object.fromEntries(schema.tables.map((t) => [t.name, boxSize(t)]));
   const saved = store.get(`heaven.er.${db.id}`, null) ?? {};
-  const auto = autoLayout(schema, sizes);
+  const auto = autoLayout(schema, sizes, canvas.clientWidth);
   const positions = {};
   for (const t of schema.tables) positions[t.name] = saved[t.name] ?? auto[t.name];
   er = { schema, sizes, positions, zoom: er?.zoom ?? 1 };

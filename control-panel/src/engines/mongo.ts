@@ -80,7 +80,7 @@ export const mongoEngine: Engine = {
     const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(password)}`;
     return {
       external: `mongodb://${auth}@${config.publicHost}:${config.publicMongoPort}/${db.name}?authSource=${db.name}&tls=true&tlsAllowInvalidCertificates=true`,
-      internal: `mongodb://${auth}@mongo:27017/${db.name}?authSource=${db.name}`,
+      internal: `mongodb://${auth}@mongo:27017/${db.name}?authSource=${db.name}&tls=true&tlsAllowInvalidCertificates=true`,
     };
   },
 

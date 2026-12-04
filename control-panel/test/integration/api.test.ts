@@ -237,10 +237,18 @@ describe("MongoDB database lifecycle", () => {
     }
   });
 
+  test("TLS is required: a client without it is refused, and both strings ask for it", async () => {
+    const plain = new MongoClient(externalUrl.replace(/&tls=true&tlsAllowInvalidCertificates=true/, ""), { serverSelectionTimeoutMS: 3_000 });
+    await assert.rejects(plain.connect(), /closed|Server selection timed out|ECONNRESET/i);
+    await plain.close().catch(() => {});
+    const r = await admin("GET", `/api/databases/${id}`);
+    for (const url of [r.body.connection.external, r.body.connection.internal]) assert.match(url, /[?&]tls=true(&|$)/);
+  });
+
   test("rotate password: the old one is refused, the new one works", async () => {
     const r = await admin("POST", `/api/databases/${id}/rotate-password`);
     assert.equal(r.status, 200, r.text);
-    const old = new MongoClient(externalUrl, { serverSelectionTimeoutMS: 10_000 });
+    const old = new MongoClient(externalUrl,{ serverSelectionTimeoutMS: 10_000 });
     await assert.rejects(old.connect(), /Authentication failed/i);
     await old.close().catch(() => {});
     externalUrl = r.body.connection.external;

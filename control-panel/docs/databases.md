@@ -19,7 +19,7 @@ Every database has two connection strings. Both are shown on its page in the das
 | String | Use it when | Format |
 |---|---|---|
 | **From the internet** | Your app runs anywhere other than the Heaven server | Uses `{{DB_HOST}}` and TLS |
-| **From the same server** | Your app runs in Docker on the Heaven server, on the `heaven_net` network | Uses the service names `postgres`, `mongo` and `redis`, no TLS needed |
+| **From the same server** | Your app runs in Docker on the Heaven server, on the `heaven_net` network | Uses the service names `postgres`, `mongo` and `redis`. Only MongoDB uses TLS here |
 
 From the internet:
 
@@ -33,7 +33,7 @@ From the same server:
 
 ```text
 postgresql://blog_user:PASSWORD@postgres:5432/blog
-mongodb://blog_user:PASSWORD@mongo:27017/blog?authSource=blog
+mongodb://blog_user:PASSWORD@mongo:27017/blog?authSource=blog&tls=true&tlsAllowInvalidCertificates=true
 redis://blog_user:PASSWORD@redis:6379
 ```
 
@@ -78,6 +78,11 @@ By default the database ports only listen on the server itself. To let apps on o
 
 1. Sets `POSTGRES_BIND`, `MONGO_BIND` and `REDIS_BIND` to `0.0.0.0` in Heaven's `.env`, then runs `docker compose up -d`.
 2. Opens ports {{PG_PORT}}, {{MONGO_PORT}} and {{REDIS_PORT}} in the server's firewall, ideally only to the IP addresses of the app servers.
+
+Only open the engines your apps need. Each `*_BIND` setting is separate, so you can open MongoDB and keep PostgreSQL and Redis private.
+
+> [!NOTE]
+> `ECONNREFUSED` means nothing listens on the public address: the `*_BIND` setting is still `127.0.0.1`. A timeout means a firewall drops the connection. Docker publishes ports past `ufw`, so a timeout usually comes from a cloud firewall such as DigitalOcean's.
 
 ## Changing a password
 
