@@ -7,6 +7,7 @@ import { ZodError } from "zod";
 import { ensureFirstSuperAdmin, migrateAccounts } from "./accounts.js";
 import { migrateActivity, record, setActivityLogger } from "./activity.js";
 import { registerAuthRoutes } from "./auth-routes.js";
+import { registerDocsRoutes } from "./docs.js";
 import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
 import { meta, migrate } from "./meta.js";
@@ -45,6 +46,7 @@ await registerAuthRoutes(app);
 await registerRoutes(app);
 await registerStorageRoutes(app);
 await registerTeamRoutes(app);
+await registerDocsRoutes(app);
 
 // Postgres may still be starting when the container comes up.
 for (let attempt = 1; ; attempt++) {

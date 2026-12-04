@@ -739,3 +739,42 @@ describe("server resources", () => {
     assert.equal((await call("GET", "/api/system")).status, 401);
   });
 });
+
+describe("public documentation", () => {
+  test("pages, Markdown, llms.txt and search need no login", async () => {
+    const redirect = await fetch(`${BASE}/docs`, { redirect: "manual" });
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get("location"), "/docs/overview");
+
+    const page = await call("GET", "/docs/postgresql");
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+    assert.match(page.text, /<h1>PostgreSQL<\/h1>/);
+    assert.match(page.text, /sslmode=no-verify/);
+    assert.doesNotMatch(page.text, /\{\{[A-Z_]+\}\}/, "placeholders are filled in");
+
+    const md = await call("GET", "/docs/storage-api.md");
+    assert.equal(md.status, 200);
+    assert.match(md.headers.get("content-type") ?? "", /text\/markdown/);
+    assert.match(md.text, new RegExp(`${BASE}/storage/blog-uploads/covers/hello-world\\.jpg`), "uses this server's address");
+
+    const llms = await call("GET", "/llms.txt");
+    assert.match(llms.text, /^# Heaven/);
+    for (const slug of ["overview", "for-ai-agents", "redis", "storage-api"]) assert.match(llms.text, new RegExp(`/docs/${slug}\\.md`));
+    const full = await call("GET", "/llms-full.txt");
+    assert.ok(full.text.length > llms.text.length * 5);
+
+    const search = await call("GET", "/docs/search.json");
+    assert.ok(Array.isArray(search.body) && search.body.some((p: { slug: string }) => p.slug === "mongodb"));
+
+    assert.equal((await call("GET", "/docs/nope")).status, 404);
+    assert.equal((await call("GET", "/docs/..%2Fpackage.json.md")).status, 404);
+  });
+
+  test("the docs never contain secrets from this server", async () => {
+    const full = await call("GET", "/llms-full.txt");
+    for (const secret of [process.env.ADMIN_PASSWORD, process.env.SECRET_KEY, process.env.POSTGRES_PASSWORD, process.env.MONGO_ROOT_PASSWORD, process.env.REDIS_PASSWORD]) {
+      if (secret) assert.ok(!full.text.includes(secret));
+    }
+  });
+});

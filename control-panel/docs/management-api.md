@@ -1,0 +1,111 @@
+# Management API
+
+The dashboard's own API, for scripts that create databases and buckets. Most apps never need it: they only use a connection string and a bucket key.
+
+> [!WARNING]
+> This API needs the **server key** or a logged-in dashboard session. The server key is the `ADMIN_PASSWORD` from Heaven's `.env`, and it can do everything a super admin can, including deleting every database. Use it only in the owner's own scripts. Don't give it to an AI agent or put it in an app. Give them a database's connection string or a bucket key instead.
+
+## Authentication
+
+```text
+Authorization: Bearer <ADMIN_PASSWORD>
+```
+
+After 5 wrong keys from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Requests with a JSON body need `Content-Type: application/json`.
+
+## Databases
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/api/databases` | List databases with their latest response times |
+| `POST` | `/api/databases` | Create one: `{"name": "blog", "engine": "postgres"}`. Engines: `postgres`, `mongo`, `redis` |
+| `GET` | `/api/databases/<id>` | One database, with its connection strings |
+| `POST` | `/api/databases/<id>/rotate-password` | New password. Disconnects everything using the old one |
+| `GET` | `/api/databases/<id>/latency?hours=24` | Response times over time (1 to 720 hours) |
+| `POST` | `/api/databases/<id>/check` | Check it now |
+| `DELETE` | `/api/databases/<id>` | Delete it and all its data: `{"confirm": "<name>"}` |
+
+### Create a database
+
+```bash tab="curl"
+curl -X POST "{{BASE_URL}}/api/databases" \
+  -H "Authorization: Bearer $HEAVEN_ADMIN" -H "Content-Type: application/json" \
+  -d '{"name": "blog", "engine": "postgres"}'
+```
+
+```js tab="Node.js"
+const res = await fetch(`${process.env.HEAVEN_URL}/api/databases`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${process.env.HEAVEN_ADMIN}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ name: "blog", engine: "postgres" }),
+});
+const db = await res.json();
+```
+
+```python tab="Python"
+HEAVEN = os.environ["HEAVEN_URL"]
+db = requests.post(f"{HEAVEN}/api/databases",
+                   headers={"Authorization": f"Bearer {os.environ['HEAVEN_ADMIN']}"},
+                   json={"name": "blog", "engine": "postgres"}).json()
+```
+
+Response `201`:
+
+```json
+{
+  "id": "6f1c2a7e-...",
+  "name": "blog",
+  "engine": "postgres",
+  "username": "blog_user",
+  "createdAt": "2026-12-04T09:30:00.000Z",
+  "size": null,
+  "connection": {
+    "external": "postgresql://blog_user:...@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require",
+    "internal": "postgresql://blog_user:...@postgres:5432/blog",
+    "passwordHidden": false
+  }
+}
+```
+
+Redis databases also have `connection.keyPrefix`, for example `"blog:"`. `409` means a database of that engine and name exists already.
+
+## Buckets
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/api/buckets` | List buckets with file count and size |
+| `POST` | `/api/buckets` | Create one: `{"name": "blog-uploads", "public": false}` |
+| `GET` | `/api/buckets/<name>` | One bucket, with its API key |
+| `PATCH` | `/api/buckets/<name>` | Make it public or private: `{"public": true}` |
+| `POST` | `/api/buckets/<name>/rotate-key` | New API key. The old key and all signed links stop working |
+| `DELETE` | `/api/buckets/<name>` | Delete it and all its files: `{"confirm": "<name>"}` |
+
+A bucket looks like this:
+
+```json
+{
+  "name": "blog-uploads",
+  "public": false,
+  "createdAt": "2026-12-04T09:30:00.000Z",
+  "usage": { "files": 12, "bytes": 4821331 },
+  "apiKey": "hvn_..."
+}
+```
+
+## Activity
+
+`POST /api/activity` adds an entry to the dashboard's Activity page, for your own scripts (backups, cron jobs):
+
+```bash
+curl -X POST "{{BASE_URL}}/api/activity" \
+  -H "Authorization: Bearer $HEAVEN_ADMIN" -H "Content-Type: application/json" \
+  -d '{"kind": "report.finished", "level": "info", "message": "Nightly report sent"}'
+```
+
+`kind` looks like `name.event` in lowercase. `level` is `info`, `warn` or `error`. Kinds that start with `auth`, `database`, `bucket`, `server`, `account`, `role` or `settings` are reserved for Heaven.
+
+`GET /api/activity?limit=50&filter=problems` reads the history.
+
+## Health
+
+`GET {{BASE_URL}}/healthz` needs no key. It returns `{"ok": true}` with `200` while Heaven and its own database are working, and `503` otherwise. Use it for uptime monitors.

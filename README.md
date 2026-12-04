@@ -62,6 +62,10 @@ To put it on DigitalOcean, follow **[docs/DEPLOY_DIGITALOCEAN.md](docs/DEPLOY_DI
 
 ## Using a database from your app
 
+The full guide for apps and AI agents is served by Heaven itself at **`/docs`** (for example
+`https://heaven.example.com/docs`), with an index for agents at **`/llms.txt`**. Its source is in
+[`control-panel/docs/`](control-panel/docs/).
+
 Each database's page shows two connection strings:
 
 | String | Use it when |
@@ -72,12 +76,11 @@ Each database's page shows two connection strings:
 Put the string in your app's `.env` and use any normal driver:
 
 ```js
-// PostgreSQL (node-postgres)
+// PostgreSQL (node-postgres). The server's certificate is self-signed (encrypted, not CA-verified).
+// node-postgres treats sslmode=require as "verify the certificate", so use sslmode=no-verify.
 import pg from "pg";
 const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-  // The server uses a self-signed certificate (encrypted, but not CA-verified).
-  ssl: { rejectUnauthorized: false },
+  connectionString: process.env.DATABASE_URL.replace("sslmode=require", "sslmode=no-verify"),
 });
 await pool.query("select now()");
 ```
@@ -217,7 +220,7 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.10.0 · Kite**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.11.0 · Lark**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together
