@@ -6,20 +6,14 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 ## Rules for each pull request
 
 1. Bump `version` in [`control-panel/release.json`](../control-panel/release.json):
-   - **minor** (`0.11.0` → `0.12.0`) for new features or visible changes
-   - **patch** (`0.11.0` → `0.11.1`) for a fix only
+   - **minor** (`0.10.0` → `0.11.0`) for new features or visible changes
+   - **patch** (`0.10.0` → `0.10.1`) for a fix only
 2. Give it a new **nickname**: one word about the sky, flight or weather, following the alphabet
    (after Z, start again at A). A nickname is never reused.
 3. Add a section at the **top** of the list below: `## v<version> · <Nickname>`.
 4. Start the pull request title with `v<version> “<Nickname>” — `.
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
-
-## v0.11.0 · Lark
-
-Public documentation at `/docs`, in the style of a database vendor's docs: guides for PostgreSQL, MongoDB, Redis and file
-storage, the storage and management API reference, and a page for AI agents. Agents can read every page as Markdown,
-starting from `/llms.txt`. Fixes the README's node-postgres example, which failed with "self-signed certificate".
 
 ## v0.10.0 · Kite
 

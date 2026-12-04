@@ -14,8 +14,3 @@
 - CI (`scripts/check-release.sh`) fails a pull request that skips any of this.
 - In chat, end each reply about a change with the version and nickname it goes into, for example:
   `Release: v0.10.0 “Kite”`.
-
-## Public documentation
-- The docs served at `/docs` (and `/llms.txt` for agents) are the Markdown files in `control-panel/docs/`, listed in
-  `NAV` in `control-panel/src/docs.ts`. When an API, limit or connection detail changes, update the page in the same PR.
-- Test code examples against a running stack before documenting them.

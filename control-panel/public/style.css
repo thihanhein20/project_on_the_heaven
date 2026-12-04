@@ -181,8 +181,6 @@ button.block { width: 100%; }
 .tabs a .ic { color: currentColor; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .release { margin: 2px 0 0; padding: 0 12px; font-size: 11.5px; color: var(--muted); }
-.login-docs { margin: 18px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
-a.nav-button { text-decoration: none; }
 .release-line { margin: 14px 0 0; text-align: center; }
 .release-line:empty { display: none; }
 .release b { font-weight: 600; color: var(--text); }
