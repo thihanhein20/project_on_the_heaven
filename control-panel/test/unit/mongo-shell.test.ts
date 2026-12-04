@@ -80,3 +80,20 @@ describe("parseArgs", () => {
     assert.deepEqual(parseArgs("   "), []);
   });
 });
+
+test("the App view's preview query parses", () => {
+  const meta = `{ _id: "$key", _owner: "$owner" }`;
+  const op = parseMongo(`db.documents.aggregate([
+  { $match: { collection: "jobs", deleted: false, owner: "5f0c" } },
+  { $sort: { updatedAt: -1 } },
+  { $replaceWith: { $mergeObjects: [${meta}, "$data", ${meta}] } }
+]).limit(50)`);
+  assert.equal(op.kind, "collection");
+  if (op.kind !== "collection") return;
+  assert.equal(op.collection, "documents");
+  assert.equal(op.call.method, "aggregate");
+  const pipeline = op.call.args[0] as Record<string, unknown>[];
+  assert.deepEqual(pipeline[0], { $match: { collection: "jobs", deleted: false, owner: "5f0c" } });
+  assert.deepEqual(pipeline[2], { $replaceWith: { $mergeObjects: [{ _id: "$key", _owner: "$owner" }, "$data", { _id: "$key", _owner: "$owner" }] } });
+  assert.deepEqual(op.chain, [{ method: "limit", args: [50] }]);
+});

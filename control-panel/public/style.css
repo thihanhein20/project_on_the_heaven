@@ -396,6 +396,12 @@ dialog.drawer {
 .explorer { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; align-items: start; }
 .t-side { padding: 10px; position: sticky; top: 16px; }
 .t-side-head { display: flex; gap: 6px; margin-bottom: 8px; }
+.t-mode { display: flex; margin-bottom: 8px; }
+.t-mode button { flex: 1; }
+.t-preview-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+.t-preview-head h3 { margin: 0; }
+.t-owner { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.t-owner select { max-width: 260px; }
 .search { position: relative; flex: 1; min-width: 0; }
 .search .ic { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--muted); }
 .search input { width: 100%; padding-left: 32px; min-height: 36px; }

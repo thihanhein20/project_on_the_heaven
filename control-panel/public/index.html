@@ -248,6 +248,10 @@
                   <div class="search"><svg class="ic"><use href="#i-search"/></svg><input id="t-filter" placeholder="Filter" autocomplete="off" /></div>
                   <button id="t-refresh" class="icon-btn" title="Reload structure" aria-label="Reload structure"><svg class="ic"><use href="#i-refresh"/></svg></button>
                 </div>
+                <div class="segmented t-mode" id="t-mode" hidden>
+                  <button type="button" data-mode="app" title="The app's own collections, as the app sees them">App view</button>
+                  <button type="button" data-mode="raw" title="How App Data stores them in MongoDB">Raw view</button>
+                </div>
                 <div id="t-list" class="t-list"></div>
               </aside>
               <div id="t-detail" class="panel t-detail"></div>

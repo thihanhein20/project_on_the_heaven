@@ -5,8 +5,8 @@ import { lastActivity, listActivity, record } from "./activity.js";
 import { actorOf, forbidden, need, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
-import { appUsingDatabase } from "./appdata.js";
-import { getSchema, runQuery } from "./explorer.js";
+import { appUsingDatabase, listAppUsers } from "./appdata.js";
+import { appTables, getSchema, runQuery } from "./explorer.js";
 import { engines } from "./engines/index.js";
 import {
   type DatabaseRecord,
@@ -198,7 +198,16 @@ export async function registerRoutes(app: FastifyInstance) {
       const db = await loadDb(req, reply, "databases.query");
       if (!db) return;
       try {
-        return await getSchema(db);
+        const schema = await getSchema(db);
+        const app = db.engine === "mongo" ? await appUsingDatabase(db.id) : null;
+        if (app) {
+          const users = can(req.principal!, "apps.view") ? await listAppUsers(app.id, 200, 0) : [];
+          schema.app = {
+            id: app.id, name: app.name, tables: await appTables(db),
+            users: users.map((u) => ({ id: u.id, label: u.label, documents: u.documents })),
+          };
+        }
+        return schema;
       } catch (err) {
         return reply.code(502).send({ error: `Could not read the schema: ${(err as Error).message}` });
       }

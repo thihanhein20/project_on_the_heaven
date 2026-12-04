@@ -294,6 +294,7 @@ describe("MongoDB database lifecycle", () => {
     const users = r.body.tables.find((t: any) => t.name === "users");
     assert.ok(users.columns.some((c: any) => c.name === "age" && c.type === "int"));
     assert.ok(r.body.relations.some((rel: any) => rel.from.table === "posts" && rel.to.table === "users" && rel.guessed));
+    assert.equal(r.body.app, undefined, "only App Data databases have an App view");
   });
 });
 
@@ -984,6 +985,53 @@ describe("App Data API", () => {
     assert.ok(one.body.defaults && one.body.ceilings);
     const bad = await admin("PATCH", `/api/apps/${appId}`, { limits: { maxDocBytes: 50 * 1024 * 1024 } });
     assert.equal(bad.status, 400);
+  });
+
+  test("the explorer shows the app's own collections (App view) next to how they are stored", async () => {
+    // Its own app, so the registrations here don't count towards the main app's 10 an hour.
+    const tmp = `${name.slice(0, 26)}_exp`;
+    const created = await admin("POST", "/api/apps", { name: tmp });
+    assert.equal(created.status, 201, created.text);
+    try {
+      const reg = await call("POST", `/data/v1/${tmp}/register`, { json: { label: "Explorer test" } });
+      const auth = { Authorization: `Bearer ${reg.body.secret}` };
+      const put = (path: string, json: unknown) => call("PUT", `/data/v1/${tmp}/collections/${path}`, { json, headers: auth });
+      assert.equal((await put("notes/n1", { title: "Hello", pinned: true })).status, 200);
+      assert.equal((await put("notes/n2", { title: "World", _owner: "not me" })).status, 200);
+      assert.equal((await put("jobs/j1", { status: "done" })).status, 200);
+      assert.equal((await put("jobs/gone", { status: "x" })).status, 200);
+      assert.equal((await call("DELETE", `/data/v1/${tmp}/collections/jobs/gone`, { headers: auth })).status, 200);
+
+      const schema = await admin("GET", `/api/databases/${created.body.databaseId}/schema`);
+      assert.equal(schema.status, 200, schema.text);
+      // Raw view: how App Data stores them.
+      assert.deepEqual(schema.body.tables.map((t: any) => t.name).sort(), ["documents", "sequences"]);
+      // App view: the app's own names, without deleted documents.
+      const app = schema.body.app;
+      assert.equal(app.name, tmp);
+      assert.deepEqual(app.tables.map((t: any) => [t.name, t.rows, t.users]), [["jobs", 1, 1], ["notes", 2, 1]]);
+      const notes = app.tables.find((t: any) => t.name === "notes");
+      assert.deepEqual(notes.columns.map((c: any) => c.name), ["_id", "_owner", "title", "pinned"]);
+      assert.equal(notes.columns.find((c: any) => c.name === "pinned").presence, 50);
+      assert.deepEqual(app.users.map((u: any) => [u.id, u.label, u.documents]), [[reg.body.userId, "Explorer test", 3]]);
+
+      // The App view's preview query, as the dashboard sends it.
+      const q = await admin("POST", `/api/databases/${created.body.databaseId}/query`, {
+        query: `db.documents.aggregate([
+  { $match: { collection: "notes", deleted: false, owner: ${JSON.stringify(reg.body.userId)} } },
+  { $sort: { updatedAt: -1 } },
+  { $replaceWith: { $mergeObjects: [{ _id: "$key", _owner: "$owner" }, "$data", { _id: "$key", _owner: "$owner" }] } }
+]).limit(50)`,
+      });
+      assert.equal(q.status, 200, q.text);
+      assert.deepEqual(q.body.results[0].documents, [
+        { _id: "n2", _owner: reg.body.userId, title: "World" },
+        { _id: "n1", _owner: reg.body.userId, title: "Hello", pinned: true },
+      ]);
+
+    } finally {
+      await admin("DELETE", `/api/apps/${created.body.id}`, { confirm: tmp });
+    }
   });
 
   test("deleting the app removes its database and users", async () => {
