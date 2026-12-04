@@ -24,6 +24,7 @@ function withImplied(perms: Permission[]): Permission[] {
   const set = new Set(perms);
   if ([...set].some((p) => p.startsWith("databases.") && p !== "databases.create")) set.add("databases.view");
   if (set.has("buckets.write") || set.has("buckets.manage")) set.add("buckets.view");
+  if (set.has("apps.manage")) set.add("apps.view");
   return CUSTOM_ROLE_PERMISSIONS.filter((p) => set.has(p));
 }
 

@@ -11,6 +11,9 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **File storage**: a Google-Drive-style file browser plus an upload/download API. Each project
   gets its own **bucket** (folder space) with its own API key. Your apps upload a file and save
   the returned path in their database.
+- **App Data**: storage for iPhone apps and websites without a backend. Each install registers,
+  gets its own key and can only see its own documents, which sync between devices. No connection
+  string or server key ever goes into the app. Guide with Swift and JavaScript at `/docs/app-data`.
 - **Database explorer**: for each database, see its tables (or MongoDB collections) with columns,
   types and keys, preview the data, view an **ER diagram** of the relationships, and run queries in a
   built-in **query console** (SQL for PostgreSQL, mongosh-style commands for MongoDB).
@@ -34,6 +37,7 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
  your apps ──(connection string)──▶ Postgres / MongoDB / Redis ◀──(ping every 30s)──┐
      │                                                                      control panel ◀── you (browser)
      └──(HTTPS + bucket API key)──▶ /storage/<bucket>/<path>  (files on disk) ┘
+ iPhone apps / websites ──(HTTPS + per-install key)──▶ /data/v1/<app>/...  (MongoDB app_<app>)
 ```
 
 ## Try it in GitHub Codespaces (nothing runs on your computer)
@@ -220,7 +224,7 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.12.1 · Nimbus**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.13.0 · Overcast**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together

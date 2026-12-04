@@ -2,6 +2,8 @@
 
 How the HTTP APIs report problems, and the limits that apply to databases, buckets and files.
 
+The App Data API for iPhone apps and websites has its own limits per app: see [App Data errors and limits](app-data.md#errors-and-limits).
+
 ## Error format
 
 Every error from the HTTP APIs is JSON with a message meant for people:

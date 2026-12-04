@@ -3,6 +3,7 @@ import { $, api, can, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs
 import { initTeam, showTeam } from "./team.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
+import { refreshApps, showApps } from "./apps.js";
 import { ago, autoRefreshActivity, initServer, refreshBanner, showActivity, showServer } from "./server.js";
 
 const SLOW_MS = 100;
@@ -46,9 +47,9 @@ function stopRefresh() {
 
 // Everything lives in the URL hash:
 //   #databases, #databases/<id>/<overview|tables|diagram|query>, #storage, #storage/<bucket>/<folder...>,
-//   #server, #activity, #team
-const TABS = ["databases", "storage", "server", "activity", "team"];
-const TAB_PERM = { databases: "databases.view", storage: "buckets.view", server: "server.view", activity: "activity.view", team: "users.manage" };
+//   #apps, #apps/<id>, #server, #activity, #team
+const TABS = ["databases", "storage", "apps", "server", "activity", "team"];
+const TAB_PERM = { databases: "databases.view", storage: "buckets.view", apps: "apps.view", server: "server.view", activity: "activity.view", team: "users.manage" };
 
 function route() {
   let [tab, ...rest] = (location.hash.slice(1) || "databases").split("/");
@@ -65,6 +66,7 @@ function route() {
   );
   if (can("server.view")) refreshBanner(); else $("sys-banner").hidden = true;
   if (tab === "storage") return showStorage(rest.map(decodeURIComponent));
+  if (tab === "apps") return showApps(rest);
   if (tab === "server") return showServer();
   if (tab === "activity") return showActivity();
   if (tab === "team") return showTeam();
@@ -274,6 +276,7 @@ async function refresh() {
   if (can("server.view")) refreshBanner();
   if (!$("tab-team").hidden) return showTeam(true);
   if (!$("tab-server").hidden) return showServer();
+  if (!$("tab-apps").hidden) return refreshApps();
   if (!$("tab-activity").hidden) return autoRefreshActivity();
   if ($("tab-databases").hidden) return;
   if (!$("db-page").hidden) {

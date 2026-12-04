@@ -15,6 +15,7 @@ const RUN = Date.now().toString(36);
 const DB = `e2e_pg_${RUN}`;
 const BUCKET = `e2e-files-${RUN}`;
 const REDIS = `e2e_cache_${RUN}`;
+const APP = `e2e_app_${RUN}`;
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@heaven.local";
 const ROLE = `E2E role ${RUN}`;
 const MEMBER = `member-${RUN}@example.com`;
@@ -280,6 +281,35 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.fill("#s-confirm", BUCKET);
     await page.click("#bucket-delete-form button");
     await page.locator(".toast", { hasText: `Deleted bucket ${BUCKET}` }).waitFor();
+  });
+
+  step("apps: create an app, a phone registers and saves a document, then delete the app", async () => {
+    await page.click('.tabs a[href="#apps"]');
+    await page.click('#apps-home [data-open="create-app-dialog"]');
+    await page.fill("#app-name", APP);
+    await page.click('#app-form button[type="submit"]');
+    await page.locator("#ap-name", { hasText: APP }).waitFor();
+    assert.equal(await page.textContent("#ap-id"), APP);
+    const apiUrl = (await page.textContent("#ap-url"))!;
+    assert.match(apiUrl, new RegExp(`/data/v1/${APP}$`));
+
+    // What the iPhone app does: register once, then save documents with its key.
+    const reg = await (await fetch(`${apiUrl}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "E2E phone" }) })).json();
+    const put = await fetch(`${apiUrl}/collections/expenses/e1`, {
+      method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${reg.secret}` }, body: JSON.stringify({ amount: 9.5 }),
+    });
+    assert.equal(put.status, 200);
+
+    await page.reload();
+    await page.locator(".au-row", { hasText: "E2E phone" }).waitFor();
+    await page.uncheck("#ap-registration");
+    await page.click('#ap-settings button[type="submit"]');
+    await page.locator("#ap-open", { hasText: "Closed" }).waitFor();
+
+    await page.fill("#ap-confirm", APP);
+    await page.click("#ap-delete-form button");
+    await page.locator(".toast", { hasText: `Deleted app ${APP}` }).waitFor();
+    await page.locator("#apps-home").waitFor();
   });
 
   step("logs out after 15 minutes without activity, with a warning first", async () => {

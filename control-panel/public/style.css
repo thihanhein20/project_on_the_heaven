@@ -157,10 +157,10 @@ button.block { width: 100%; }
 .login-card input { width: 100%; }
 .login-card button { margin-top: 16px; }
 .logo-mark {
-  display: block; width: 52px; height: 52px; border-radius: 14px; flex: none;
-  box-shadow: 0 8px 20px -8px rgba(31, 99, 224, .65);
+  display: block; width: 52px; height: 52px; border-radius: 22%; flex: none; /* the tile's own corner radius */
+  box-shadow: 0 8px 20px -8px rgba(47, 111, 237, .6);
 }
-.logo-mark.small { width: 32px; height: 32px; border-radius: 9px; box-shadow: none; }
+.logo-mark.small { width: 32px; height: 32px; box-shadow: none; }
 
 /* =====================================================================
    App shell: sidebar + content
@@ -244,6 +244,7 @@ a.nav-button { text-decoration: none; }
 .engine-mark[data-engine="mongo"] { color: var(--mongo); background: color-mix(in srgb, var(--mongo) 14%, transparent); }
 .engine-mark[data-engine="redis"] { color: var(--redis); background: color-mix(in srgb, var(--redis) 14%, transparent); }
 .engine-mark.bucket { color: var(--warn-text); background: var(--warn-soft); }
+.engine-mark.app { color: var(--accent); background: var(--accent-soft); }
 .engine-mark .ic { width: 20px; height: 20px; }
 
 .badge {
@@ -255,6 +256,7 @@ a.nav-button { text-decoration: none; }
 .badge.engine[data-engine="redis"] { color: var(--redis); background: color-mix(in srgb, var(--redis) 10%, transparent); border-color: color-mix(in srgb, var(--redis) 30%, transparent); }
 .badge.public { color: var(--warn-text); background: var(--warn-soft); border-color: transparent; }
 .badge.tiny { font-size: 10.5px; padding: 0 6px; }
+.badge.closed { color: var(--muted); }
 
 /* Status pill: always an icon + a word, never color alone */
 .status {
@@ -776,4 +778,30 @@ dialog.modal.wide { width: min(760px, calc(100vw - 32px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+/* =====================================================================
+   Apps (App Data API)
+   ===================================================================== */
+#app-page { display: flex; flex-direction: column; gap: 16px; }
+#app-page .page-head, #app-page .section-head { margin-bottom: 0; }
+#app-page .section-head { margin-top: 12px; }
+a.card, a.card:hover { text-decoration: none; color: inherit; }
+.limit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 14px; }
+.limit-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.au-row {
+  display: grid; grid-template-columns: minmax(0, 1.5fr) 90px 80px minmax(110px, 1fr) auto; align-items: center; gap: 14px;
+  padding: 12px 20px; border-bottom: 1px solid var(--border);
+}
+.au-row:last-child { border-bottom: none; }
+.au-who { display: flex; flex-direction: column; min-width: 0; }
+.au-who b { font-weight: 600; overflow-wrap: anywhere; }
+.au-who small { color: var(--muted); font-size: 12.5px; }
+.au-num { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.au-num b { color: var(--text); font-weight: 600; }
+.au-row .actions { display: flex; gap: 6px; justify-content: flex-end; }
+@media (max-width: 720px) {
+  .au-row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; }
+  .au-num, .au-seen { grid-column: 1; }
+  .au-row .actions { grid-column: 1 / -1; justify-content: flex-start; }
 }

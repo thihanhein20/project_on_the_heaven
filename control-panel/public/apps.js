@@ -1,0 +1,201 @@
+// Apps tab: the App Data API's apps, their users and limits.
+import { $, api, applyPerms, can, copyWithFeedback, esc, fmtBytes, toast } from "./common.js";
+
+let current = null; // GET /api/apps/:id of the open app
+
+const MB = 1024 * 1024;
+
+function ago(date) {
+  if (!date) return "never";
+  const s = (Date.now() - new Date(date).getTime()) / 1000;
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 48 * 3600) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+export async function showApps(parts) {
+  if (!parts[0]) {
+    current = null;
+    $("apps-home").hidden = false;
+    $("app-page").hidden = true;
+    return loadApps();
+  }
+  $("apps-home").hidden = true;
+  $("app-page").hidden = false;
+  if (current?.id !== parts[0]) {
+    current = null;
+    $("ap-name").textContent = "";
+    $("ap-confirm").value = "";
+    $("ap-error").textContent = "";
+    $("ap-settings-error").textContent = "";
+  }
+  await loadApp(parts[0], true);
+}
+
+/** Called by the dashboard's 15-second refresh while the Apps tab is open. */
+export function refreshApps() {
+  if (!$("app-page").hidden && current) return loadApp(current.id, false);
+  if (!$("apps-home").hidden) return loadApps();
+}
+
+// ---------- list ----------
+async function loadApps() {
+  let apps;
+  try {
+    apps = await api("/api/apps");
+    $("apps-error").textContent = "";
+  } catch (err) {
+    $("apps-error").textContent = err.message;
+    return;
+  }
+  $("apps-empty").hidden = apps.length > 0;
+  $("app-list").hidden = apps.length === 0;
+  $("app-list").innerHTML = apps.map((a) => `
+    <a class="card" href="#apps/${a.id}">
+      <div class="card-top">
+        <span class="engine-mark app"><svg class="ic"><use href="#i-apps"/></svg></span>
+        <span class="card-title"><span class="card-name">${esc(a.name)}</span><span class="card-sub">Created ${new Date(a.createdAt).toLocaleDateString()}</span></span>
+        <span class="badge${a.registrationOpen ? "" : " closed"}">${a.registrationOpen ? "Open" : "Closed"}</span>
+      </div>
+      <div class="card-metric"><span class="card-latency">${a.stats.users.toLocaleString()}</span><span class="muted small">${a.stats.users === 1 ? "user" : "users"}</span></div>
+      <div class="card-meta"><span><b>${a.stats.activeDay.toLocaleString()}</b> active today</span><span><b>${plural(a.stats.documents, "document")}</b></span><span><b>${fmtBytes(a.stats.bytes)}</b> stored</span></div>
+    </a>`).join("");
+}
+
+$("app-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("app-create-error").textContent = "";
+  try {
+    const a = await api("/api/apps", { method: "POST", body: { name: $("app-name").value.trim() } });
+    $("app-name").value = "";
+    $("create-app-dialog").close();
+    toast(`Created app ${a.name}`);
+    location.hash = `apps/${a.id}`;
+  } catch (err) {
+    $("app-create-error").textContent = err.message;
+  }
+});
+
+// ---------- one app ----------
+async function loadApp(id, withForm) {
+  let app, users;
+  try {
+    [app, users] = await Promise.all([api(`/api/apps/${id}`), api(`/api/apps/${id}/users?limit=200`)]);
+  } catch (err) {
+    $("ap-error").textContent = err.message;
+    return;
+  }
+  if ($("app-page").hidden || location.hash.split("/")[1] !== id) return; // navigated away meanwhile
+  current = app;
+  $("ap-name").textContent = app.name;
+  $("ap-open").textContent = app.registrationOpen ? "Open to new users" : "Closed to new users";
+  $("ap-open").className = `badge${app.registrationOpen ? "" : " closed"}`;
+  $("ap-id").textContent = app.name;
+  $("ap-url").textContent = app.apiUrl;
+  const browse = $("ap-browse");
+  browse.href = `#databases/${app.databaseId}/tables`;
+  browse.hidden = !can("databases.query");
+
+  const s = app.stats;
+  const tiles = [
+    ["Users", s.users.toLocaleString(), `of ${app.limits.maxUsers.toLocaleString()} allowed`],
+    ["Active today", s.activeDay.toLocaleString(), "used the API in the last 24 hours"],
+    ["Documents", s.documents.toLocaleString(), "not counting deleted ones"],
+    ["Stored", fmtBytes(s.bytes), `up to ${fmtBytes(app.limits.maxBytesPerUser)} per user`],
+  ];
+  $("ap-stats").innerHTML = tiles.map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
+
+  // Don't overwrite what someone is typing on the 15-second refresh.
+  if (withForm) {
+    $("ap-registration").checked = app.registrationOpen;
+    $("ap-max-users").value = app.limits.maxUsers;
+    $("ap-max-mb").value = +(app.limits.maxBytesPerUser / MB).toFixed(2);
+    $("ap-max-doc").value = Math.round(app.limits.maxDocBytes / 1024);
+    $("ap-rpm").value = app.limits.requestsPerMinute;
+  }
+  renderUsers(users);
+}
+
+function renderUsers({ users, total }) {
+  $("ap-users-note").textContent = total > users.length ? `Showing the ${users.length} most recently active of ${total.toLocaleString()}` : "";
+  if (!users.length) {
+    $("ap-users").innerHTML = `<p class="muted pad">No users yet. Each install of your app becomes a user when it calls <code>register</code>.</p>`;
+    return;
+  }
+  $("ap-users").innerHTML = users.map((u) => `
+    <div class="au-row" data-user="${u.id}">
+      <span class="au-who"><b>${esc(u.label || "Unnamed")}</b><small title="${u.id}">${u.id.slice(0, 8)} · joined ${new Date(u.createdAt).toLocaleDateString()}</small></span>
+      <span class="au-num"><b>${u.documents.toLocaleString()}</b> docs</span>
+      <span class="au-num"><b>${fmtBytes(u.bytes)}</b></span>
+      <span class="au-seen">${u.blocked ? `<span class="status down">Blocked</span>` : `<span class="muted small">Seen ${ago(u.lastSeenAt)}</span>`}</span>
+      <span class="actions" data-perm="apps.manage">
+        <button data-act="${u.blocked ? "unblock" : "block"}">${u.blocked ? "Unblock" : "Block"}</button>
+        <button data-act="delete" class="danger-text">Delete</button>
+      </span>
+    </div>`).join("");
+  applyPerms($("ap-users"));
+}
+
+$("ap-users").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn || !current) return;
+  const row = btn.closest("[data-user]");
+  const name = row.querySelector(".au-who b").textContent;
+  const act = btn.dataset.act;
+  try {
+    if (act === "delete") {
+      if (!confirm(`Delete ${name} and everything they stored in ${current.name}? Their app will have to register again.`)) return;
+      await api(`/api/apps/${current.id}/users/${row.dataset.user}`, { method: "DELETE" });
+      toast(`Deleted ${name}`);
+    } else {
+      await api(`/api/apps/${current.id}/users/${row.dataset.user}`, { method: "PATCH", body: { blocked: act === "block" } });
+      toast(act === "block" ? `Blocked ${name}` : `Unblocked ${name}`);
+    }
+    await loadApp(current.id, false);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+$("ap-settings").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  $("ap-settings-error").textContent = "";
+  try {
+    await api(`/api/apps/${current.id}`, {
+      method: "PATCH",
+      body: {
+        registrationOpen: $("ap-registration").checked,
+        limits: {
+          maxUsers: Number($("ap-max-users").value),
+          maxBytesPerUser: Math.round(Number($("ap-max-mb").value) * MB),
+          maxDocBytes: Math.round(Number($("ap-max-doc").value) * 1024),
+          requestsPerMinute: Number($("ap-rpm").value),
+        },
+      },
+    });
+    toast("Saved");
+    await loadApp(current.id, true);
+  } catch (err) {
+    $("ap-settings-error").textContent = err.message;
+  }
+});
+
+$("ap-delete-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  $("ap-error").textContent = "";
+  try {
+    await api(`/api/apps/${current.id}`, { method: "DELETE", body: { confirm: $("ap-confirm").value.trim() } });
+    toast(`Deleted app ${current.name}`);
+    current = null;
+    location.hash = "apps";
+  } catch (err) {
+    $("ap-error").textContent = err.message;
+  }
+});
+
+document.querySelectorAll("[data-copy-app]").forEach((b) => b.addEventListener("click", () => copyWithFeedback(b, $(b.dataset.copyApp).textContent)));
