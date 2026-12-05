@@ -3,15 +3,18 @@
 The dashboard's own API, for scripts that create databases and buckets. Most apps never need it: they only use a connection string and a bucket key.
 
 > [!WARNING]
-> This API needs the **server key** or a logged-in dashboard session. The server key is the `ADMIN_PASSWORD` from Heaven's `.env`, and it can do everything a super admin can, including deleting every database. Use it only in the owner's own scripts. Don't give it to an AI agent or put it in an app. Give them a database's connection string or a bucket key instead.
+> The **server key** is the `ADMIN_PASSWORD` from Heaven's `.env`, and it can do everything a super admin can, including deleting every database. Use it only in the owner's own scripts. Don't give it to an AI agent or put it in an app. Give them a database's connection string or a bucket key, or for reading status, an account with a read-only role.
 
 ## Authentication
 
-```text
-Authorization: Bearer <ADMIN_PASSWORD>
-```
+There are two ways in:
 
-After 5 wrong keys from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Requests with a JSON body need `Content-Type: application/json`.
+| Way | For | How |
+|---|---|---|
+| **Server key** | The owner's own scripts: backups, deploys | `Authorization: Bearer <ADMIN_PASSWORD>` on every request |
+| **An account** | Tools that should only do what a role allows, such as a status monitor | Log in with email, password and two-factor code, then send the session cookie. See [Monitoring API](monitoring-api.md#log-in) |
+
+An account can only use the endpoints its role allows; others answer `403`. After 5 wrong keys, passwords or codes from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Requests with a JSON body need `Content-Type: application/json`.
 
 ## Databases
 
@@ -113,6 +116,10 @@ curl -X POST "{{BASE_URL}}/api/apps" \
   -d '{"name": "expenses"}'
 ```
 
+## Server
+
+`GET /api/system` returns disk, memory, load, Redis memory and the size of every database and bucket, measured every few minutes (`?fresh=1` measures now), and the last backup. See [the example response](monitoring-api.md#server).
+
 ## Activity
 
 `POST /api/activity` adds an entry to the dashboard's Activity page, for your own scripts (backups, cron jobs):
@@ -125,7 +132,7 @@ curl -X POST "{{BASE_URL}}/api/activity" \
 
 `kind` looks like `name.event` in lowercase. `level` is `info`, `warn` or `error`. Kinds that start with `auth`, `database`, `bucket`, `app`, `server`, `account`, `role` or `settings` are reserved for Heaven.
 
-`GET /api/activity?limit=50&filter=problems` reads the history.
+`GET /api/activity?limit=50&filter=problems` reads the history: see [the example response](monitoring-api.md#activity).
 
 ## Health
 

@@ -39,7 +39,7 @@ export const NAV: { section: string; pages: string[] }[] = [
   { section: "Databases", pages: ["databases", "postgresql", "mongodb", "redis"] },
   { section: "File storage", pages: ["storage", "storage-api"] },
   { section: "Apps", pages: ["app-data"] },
-  { section: "Reference", pages: ["management-api", "errors-and-limits"] },
+  { section: "Reference", pages: ["management-api", "monitoring-api", "errors-and-limits"] },
 ];
 
 const LANG_LABEL: Record<string, string> = {
