@@ -15,6 +15,13 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.14.1 · Quasar
+
+New docs page **Monitoring API**: how to read Heaven's status from your own tools with a read-only account instead of
+the server key. It covers the role to create, logging in with password and two-factor code, the session and its limits,
+and every status endpoint (databases, response times, server, activity, buckets, apps) with example responses and the
+permission each needs. The Management API page now explains both ways in and lists `GET /api/system`.
+
 ## v0.14.0 · Propeller
 
 The database of an App Data app has an **App view** in the Collections tab: it lists the app's own collections (such

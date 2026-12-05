@@ -1046,3 +1046,98 @@ describe("App Data API", () => {
     assert.equal((await call("GET", `/data/v1/${tmp}/me`, { headers: { Authorization: `Bearer ${reg.body.secret}` } })).status, 404);
   });
 });
+
+// What docs/monitoring-api.md describes, step by step: a read-only account reading Heaven's status.
+describe("Monitoring API with a read-only account", () => {
+  const email = `monitor-${RUN}@example.com`;
+  const password = "monitor-own-password-123";
+  const dbName = `ci_mon_${RUN}`;
+  let roleId = "", userId = "", dbId = "", secret = "";
+  const as = (cookie: string) => <T = any>(method: string, path: string, json?: unknown) =>
+    call<T>(method, path, { json, headers: { Cookie: cookie } });
+  const cookieOf = (r: { headers: Headers }) => (r.headers.get("set-cookie") ?? "").split(";")[0];
+
+  before(async () => {
+    dbId = (await admin("POST", "/api/databases", { name: dbName, engine: "postgres" })).body.id;
+    await admin("POST", `/api/databases/${dbId}/check`);
+    const role = await admin("POST", "/api/roles", {
+      name: `CI monitor ${RUN}`, permissions: ["databases.view", "server.view", "activity.view", "buckets.view", "apps.view"], scopeAll: true,
+    });
+    assert.equal(role.status, 201, role.text);
+    roleId = role.body.id;
+    const created = await admin("POST", "/api/users", { email, name: "CI Monitor", roleId });
+    assert.equal(created.status, 201, created.text);
+    userId = created.body.user.id;
+
+    // "Log in once in the dashboard": choose a password, then set up two-factor login.
+    const first = await call("POST", "/api/login", { json: { email, password: created.body.temporaryPassword } });
+    const c = as(cookieOf(first));
+    assert.equal((await c("GET", "/api/databases")).body.gate, "change_password");
+    assert.equal((await c("POST", "/api/me/password", { current: created.body.temporaryPassword, next: password })).status, 200);
+    const setup = await c("POST", "/api/me/2fa/setup");
+    secret = setup.body.secret;
+    assert.equal((await c("POST", "/api/me/2fa/enable", { code: totpAt(secret, currentStep()) })).status, 200);
+    await c("POST", "/api/logout");
+  });
+  after(async () => {
+    if (userId) await admin("DELETE", `/api/users/${userId}`);
+    if (roleId) await admin("DELETE", `/api/roles/${roleId}`);
+    if (dbId) await admin("DELETE", `/api/databases/${dbId}`, { confirm: dbName });
+  });
+
+  test("logs in with password and two-factor code, reads the status, can't change anything, logs out", async () => {
+    const step1 = await call("POST", "/api/login", { json: { email, password } });
+    assert.equal(step1.status, 200, step1.text);
+    assert.equal(step1.body.twoFactor, true);
+    assert.equal(cookieOf(step1), "");
+    // The next 30-second code: the one used to enable 2FA can't be used twice.
+    const step2 = await call("POST", "/api/login/2fa", { json: { ticket: step1.body.ticket, code: totpAt(secret, currentStep() + 1) } });
+    assert.equal(step2.status, 200, step2.text);
+    assert.deepEqual(step2.body, { ok: true });
+    const m = as(cookieOf(step2));
+
+    const session = await m("GET", "/api/session");
+    assert.equal(session.body.loggedIn, true);
+    assert.equal(session.body.gate, null);
+    assert.deepEqual([...session.body.user.permissions].sort(), ["activity.view", "apps.view", "buckets.view", "databases.view", "server.view"]);
+
+    const dbs = await m("GET", "/api/databases");
+    assert.equal(dbs.status, 200);
+    const mine = dbs.body.find((d: any) => d.id === dbId);
+    assert.equal(mine.name, dbName);
+    assert.equal(mine.latency.databaseId, dbId);
+    assert.equal(mine.latency.lastOk, true);
+    for (const k of ["lastLatencyMs", "lastCheckedAt", "avgMs", "p95Ms", "uptimePct", "checks"]) assert.ok(k in mine.latency, k);
+
+    const one = await m("GET", `/api/databases/${dbId}`);
+    assert.equal(one.body.connection.passwordHidden, true);
+    assert.ok(Array.isArray(one.body.recentFailures));
+    const lat = await m("GET", `/api/databases/${dbId}/latency?hours=1`);
+    assert.equal(lat.body.hours, 1);
+    assert.ok(lat.body.points.length >= 1);
+    for (const k of ["t", "avgMs", "maxMs", "failures", "total"]) assert.ok(k in lat.body.points[0], k);
+
+    const sys = await m("GET", "/api/system");
+    assert.equal(sys.status, 200, sys.text);
+    assert.ok(sys.body.memory.totalBytes > 0);
+    for (const k of ["measuredAt", "disk", "load", "cpus", "uptimeSeconds", "redis", "databases", "buckets", "lastBackup"]) assert.ok(k in sys.body, k);
+
+    const act = await m("GET", "/api/activity?limit=5&filter=problems");
+    assert.ok(Array.isArray(act.body.items));
+    assert.equal(typeof act.body.more, "boolean");
+    assert.ok(act.body.items.every((i: any) => i.level === "warn" || i.level === "error"));
+    assert.equal((await m("GET", "/api/buckets")).status, 200);
+    assert.equal((await m("GET", "/api/apps")).status, 200);
+
+    // Read-only: nothing can be changed, queried or revealed.
+    assert.equal((await m("POST", "/api/databases", { name: `ci_no_${RUN}`, engine: "postgres" })).status, 403);
+    assert.equal((await m("POST", `/api/databases/${dbId}/query`, { query: "SELECT 1" })).status, 403);
+    assert.equal((await m("DELETE", `/api/databases/${dbId}`, { confirm: dbName })).status, 403);
+    assert.equal((await m("GET", "/api/team")).status, 403);
+    assert.equal((await m("POST", "/api/activity", { kind: "x.y", message: "no" })).status, 403);
+
+    assert.deepEqual((await m("POST", "/api/logout")).body, { ok: true });
+    assert.deepEqual((await m("GET", "/api/session")).body, { loggedIn: false });
+    assert.equal((await m("GET", "/api/databases")).status, 401);
+  });
+});
