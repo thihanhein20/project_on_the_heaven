@@ -290,12 +290,27 @@ export async function createSession(userId: string, ip: string, userAgent: strin
   return { token, expires };
 }
 
+const LAST_SEEN_STEP_MS = 30_000;
+
+/**
+ * Whether a session has been inactive for longer than the "log out after inactivity" setting (0 = never).
+ * Two clocks count, and either one ends the session:
+ * - `lastSeenAt`, the server's own record of the session's last activity. It covers clients that report
+ *   nothing (the API, apps), a dashboard tab closed overnight and opened again, and a stolen cookie.
+ * - `idleMs`, how long ago the person last clicked or typed, as reported by the dashboard. It covers a
+ *   dashboard left open, whose automatic refresh keeps sending requests.
+ */
+export function inactiveTooLong(lastSeenAt: number, idleMs: number, idleMinutes: number, now = Date.now()): boolean {
+  if (idleMinutes <= 0) return false;
+  const limit = idleMinutes * 60_000;
+  // lastSeenAt is written at most every LAST_SEEN_STEP_MS, so it can be that much behind.
+  return now - lastSeenAt > limit + LAST_SEEN_STEP_MS || idleMs > limit;
+}
+
 /**
  * The account behind a session cookie, or why there is none.
  * `idleMs` is how long ago the person last clicked or typed, as reported by the dashboard
- * (requests without it, like opening a file link, count as activity). Sessions with no activity
- * for longer than the "log out after inactivity" setting end here, also for a laptop that went
- * to sleep with the dashboard open.
+ * (requests without it, like the API or opening a file link, count as activity).
  */
 export async function sessionUser(token: string, idleMs = 0): Promise<{ userId: string } | { ended: "idle"; userId: string } | null> {
   const hash = sha256(token);
@@ -303,14 +318,17 @@ export async function sessionUser(token: string, idleMs = 0): Promise<{ userId: 
   const s = rows[0];
   if (!s) return null;
   const { idleMinutes } = await getSettings();
-  // The dashboard tracks clicks and typing across all its tabs, so its report is what counts.
-  const activeAt = Date.now() - Math.min(Math.max(0, idleMs), 24 * 3600 * 1000);
-  if (idleMinutes > 0 && Date.now() - activeAt > idleMinutes * 60_000) {
+  const now = Date.now();
+  const reportedIdle = Math.min(Math.max(0, idleMs), 24 * 3600 * 1000);
+  const lastSeenAt = (s.last_seen_at as Date).getTime();
+  if (inactiveTooLong(lastSeenAt, reportedIdle, idleMinutes, now)) {
     await meta.query("DELETE FROM sessions WHERE id_hash = $1", [hash]);
     return { ended: "idle", userId: s.user_id };
   }
-  // Kept for the record ("last active"); only written when it moved noticeably.
-  if (Math.abs(activeAt - (s.last_seen_at as Date).getTime()) > 30_000) {
+  // Only moves forward: an automatic refresh that reports an older click doesn't turn the clock back.
+  // Written when it moved noticeably, so most requests don't write.
+  const activeAt = now - reportedIdle;
+  if (activeAt - lastSeenAt > LAST_SEEN_STEP_MS) {
     await meta.query("UPDATE sessions SET last_seen_at = $2 WHERE id_hash = $1", [hash, new Date(activeAt)]);
   }
   return { userId: s.user_id };

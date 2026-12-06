@@ -4,6 +4,7 @@
  * Every resource is created with a unique suffix and deleted at the end.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { MongoClient } from "mongodb";
@@ -672,6 +673,40 @@ describe("accounts, roles and permissions", () => {
       const items: any[] = (await admin("GET", "/api/activity?limit=20")).body.items;
       assert.ok(items.some((i) => i.kind === "auth.idle_logout" && i.actor === adminEmail));
     } finally {
+      assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 15 })).status, 200);
+    }
+  });
+
+  test("the server keeps its own inactivity clock, for apps and for a tab opened again later", { skip: !process.env.POSTGRES_PASSWORD && "needs POSTGRES_USER and POSTGRES_PASSWORD from the stack's .env" }, async () => {
+    assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 5 })).status, 200);
+    const db = new pg.Client({
+      host: new URL(BASE).hostname, port: Number(process.env.PUBLIC_POSTGRES_PORT || 5432), database: "heaven",
+      user: process.env.POSTGRES_USER, password: process.env.POSTGRES_PASSWORD, ssl: { rejectUnauthorized: false },
+    });
+    await db.connect();
+    /** Pretends the session's last request was `minutes` ago. */
+    const lastSeen = (cookie: string, minutes: number) => db.query(
+      "UPDATE sessions SET last_seen_at = now() - make_interval(mins => $2) WHERE id_hash = $1",
+      [createHash("sha256").update(cookie.slice(cookie.indexOf("=") + 1)).digest("hex"), minutes],
+    );
+    try {
+      // Like an app: requests without the dashboard's idle report.
+      const app = (await login(adminEmail, "admin-own-password-123")).cookie;
+      assert.equal((await as(app)("GET", "/api/databases")).status, 200);
+      await lastSeen(app, 4);
+      assert.equal((await as(app)("GET", "/api/databases")).status, 200); // 4 minutes: still in
+      await lastSeen(app, 6);
+      const ended = await as(app)("GET", "/api/databases"); // 6 minutes: logged out
+      assert.equal(ended.status, 401);
+      assert.equal(ended.body.reason, "idle");
+
+      // Like a dashboard tab closed in the evening and opened again: it starts counting afresh and reports 0.
+      const tab = (await login(adminEmail, "admin-own-password-123")).cookie;
+      await lastSeen(tab, 8 * 60);
+      const reopened = await call("GET", "/api/session", { headers: { Cookie: tab, "X-Heaven-Idle": "0" } });
+      assert.deepEqual([reopened.body.loggedIn, reopened.body.reason], [false, "idle"]);
+    } finally {
+      await db.end();
       assert.equal((await admin("PATCH", "/api/settings", { idleMinutes: 15 })).status, 200);
     }
   });

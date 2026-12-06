@@ -66,8 +66,8 @@ databases = s.get(f"{heaven}/api/databases").json()
 | `POST /api/logout` | `{"ok": true}`. Ends the session on the server |
 
 - **The ticket is valid for 5 minutes.** After that, step 2 answers `401` with `"restart": true`: start again at step 1.
-- **Sessions last 12 hours.** After that, requests answer `401 Not logged in`: log in again.
-- **The dashboard's "log out after inactivity" setting** applies to the dashboard in a browser, which reports how long it has been idle. Other clients don't report it, so their sessions end after the 12 hours, or at `POST /api/logout`.
+- **Sessions end after inactivity.** A session with no requests for longer than the server's **Log out after inactivity** setting (Team → Security, 15 minutes by default) is logged out. Requests then answer `401` with `"reason": "idle"`: log in again. A tool that checks the status less often than that logs in for each check.
+- **Sessions last 12 hours** at most, however active. After that, requests answer `401 Not logged in`: log in again.
 - **Limits:** 5 wrong passwords or codes from one address, or 10 for one account from anywhere, within 15 minutes, and logins answer `429` for 15 minutes. Don't retry a failed login automatically.
 - **Browsers on other sites can't call `/api`:** it sends no CORS headers. Call it from servers, scripts and apps.
 
@@ -163,7 +163,7 @@ At most about 240 points, each summarising the checks in its time slot.
 
 | Status | Meaning |
 |---|---|
-| `401` | Not logged in, or the session has ended: log in again |
+| `401` | Not logged in, or the session has ended (`"reason": "idle"` after inactivity): log in again |
 | `403` with `gate` | The account must first choose its own password or set up two-factor login in the dashboard |
 | `403` | The role doesn't allow this |
 | `404` | The database doesn't exist, or the role can't see it |
