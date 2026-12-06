@@ -20,7 +20,7 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
-- **Server page**: disk, memory, swap and Redis memory, plus how much space every database and
+- **Server page**: CPU (with a chart and a warning when it stays high), disk, memory, swap and Redis memory, plus how much space every database and
   bucket uses. A banner warns on every page when the disk or Redis memory is nearly full.
 - **Activity history**: logins and wrong passwords, databases and buckets created or deleted,
   password and key changes, databases going down and coming back, backups and deploys.
@@ -224,7 +224,7 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.18.0 · Vortex**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.19.0 · Whirlwind**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together

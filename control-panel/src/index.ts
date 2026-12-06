@@ -18,6 +18,7 @@ import { releaseLabel } from "./release.js";
 import { loadHealth, startMonitor } from "./monitor.js";
 import { registerRoutes } from "./routes.js";
 import { registerStorageRoutes } from "./storage-routes.js";
+import { startCpuMonitor } from "./cpu.js";
 import { startSystemMonitor } from "./system.js";
 import { registerTeamRoutes } from "./team-routes.js";
 
@@ -86,6 +87,7 @@ for (let attempt = 1; ; attempt++) {
 await loadHealth();
 const stopMonitor = startMonitor(app.log);
 const stopSystemMonitor = startSystemMonitor(app.log);
+const stopCpuMonitor = startCpuMonitor(app.log);
 const stopLinkSweeper = startLinkSweeper(app.log);
 await app.listen({ host: "0.0.0.0", port: config.port });
 await record({ kind: "server.started", message: `Heaven ${releaseLabel} started` });
@@ -93,6 +95,7 @@ await record({ kind: "server.started", message: `Heaven ${releaseLabel} started`
 const shutdown = async () => {
   stopMonitor();
   stopSystemMonitor();
+  stopCpuMonitor();
   stopLinkSweeper();
   await app.close();
   await closeAppClients();

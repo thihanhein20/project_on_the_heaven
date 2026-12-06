@@ -118,7 +118,7 @@ curl -X POST "{{BASE_URL}}/api/apps" \
 
 ## Server
 
-`GET /api/system` returns disk, memory, load, Redis memory and the size of every database and bucket, measured every few minutes (`?fresh=1` measures now), and the last backup. See [the example response](monitoring-api.md#server).
+`GET /api/system` returns CPU, disk, memory, load, Redis memory and the size of every database and bucket, measured every few minutes (`?fresh=1` measures now), and the last backup. See [the example response](monitoring-api.md#server).
 
 ## Activity
 

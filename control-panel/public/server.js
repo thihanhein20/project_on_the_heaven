@@ -27,6 +27,7 @@ const tile = (label, value, sub, extra = "", icon = "", badge = "") => statTile(
 export function renderBanner(sys) {
   const problems = [];
   if (sys?.disk && sys.disk.level !== "ok") problems.push({ level: sys.disk.level, text: `Server disk is ${sys.disk.usedPct}% full (${fmtBytes(sys.disk.freeBytes)} free).` });
+  if (sys?.cpu?.level === "critical") problems.push({ level: "warn", text: `CPU has been at 90% or more for ${sys.cpu.busyMinutes} minutes.` });
   if (sys?.redis && sys.redis.level !== "ok") problems.push({ level: sys.redis.level, text: `Redis memory is ${sys.redis.usedPct}% full: writes fail when it reaches 100%.` });
   setSystemStatus("server", problems.map((p) => ({ level: p.level, text: p.level === "critical" ? "Server needs attention" : "Server warning" })));
   const el = $("sys-banner");
@@ -51,10 +52,117 @@ export async function showServer(fresh = false) {
   } catch (err) {
     $("sv-error").textContent = err.message;
   }
+  void loadCpuChart();
 }
+
+// ---------------- CPU chart ----------------
+
+let cpuHours = 24;
+let cpuChart = null; // { points, x, y, W, T } of the chart drawn now
+
+const fmtPct = (v) => `${Math.round(v)}%`;
+
+function drawCpu(points, hours) {
+  const box = $("sv-cpu-chart");
+  if (!points.length) {
+    cpuChart = null;
+    box.innerHTML = `<p class="muted">No CPU history yet: the first point appears after a minute.</p>`;
+    return;
+  }
+  const W = Math.max(300, Math.round(box.clientWidth || 600)), H = 200, L = 40, R = 10, T = 12, B = 26;
+  const end = Date.now();
+  const firstT = new Date(points[0].t).getTime();
+  const start = Math.max(end - hours * 3600 * 1000, Math.min(firstT, end - 10 * 60 * 1000));
+  const x = (t) => L + ((new Date(t).getTime() - start) / (end - start)) * (W - L - R);
+  const y = (v) => T + (1 - v / 100) * (H - T - B);
+  let grid = "";
+  for (const v of [0, 25, 50, 75, 100]) {
+    grid += `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
+  }
+  const fmtT = (t) => new Date(t).toLocaleString([], end - start > 36 * 3600 * 1000 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
+  for (let i = 0; i <= 3; i++) {
+    const t = start + ((end - start) / 3) * i;
+    grid += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 3 ? "end" : "middle"}">${fmtT(t)}</text>`;
+  }
+  // Break the line where nothing was measured (Heaven was stopped), instead of drawing across the gap.
+  const times = points.map((p) => new Date(p.t).getTime());
+  const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+  const gapMs = Math.max(3 * (steps[Math.floor(steps.length / 2)] ?? 0), 3 * 60 * 1000);
+  let line = "", peak = "", area = "", segStart = null, lastX = null;
+  points.forEach((p, i) => {
+    const px = x(p.t).toFixed(1);
+    const joined = i > 0 && times[i] - times[i - 1] <= gapMs;
+    if (!joined && segStart !== null) { area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `; segStart = null; }
+    const py = y(p.avgPct).toFixed(1);
+    if (segStart === null) { line += `M${px},${py} `; peak += `M${px},${y(p.maxPct).toFixed(1)} `; area += `M${px},${y(0)} L${px},${py} `; segStart = px; }
+    else { line += `L${px},${py} `; peak += `L${px},${y(p.maxPct).toFixed(1)} `; area += `L${px},${py} `; }
+    lastX = px;
+  });
+  if (segStart !== null) area += `L${lastX},${y(0)} L${segStart},${y(0)} Z`;
+  cpuChart = { points, x, y, W, T };
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CPU use over time, in percent">
+    <defs><linearGradient id="cpu-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color: var(--accent); stop-opacity: .22"/><stop offset="1" style="stop-color: var(--accent); stop-opacity: 0"/>
+    </linearGradient></defs>
+    ${grid}<line class="busy-line" x1="${L}" x2="${W - R}" y1="${y(90)}" y2="${y(90)}"/>
+    <path class="area" style="fill: url(#cpu-fill)" d="${area}"/><path class="peak" d="${peak}"/><path class="line" d="${line}"/>
+    <g class="xhair-layer" visibility="hidden"><line class="xhair" y1="${T}" y2="${H - B}"/><circle class="xhair-dot" r="4.5"/></g>
+    <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>
+    <div class="chart-tip" hidden></div>`;
+  const svg = box.querySelector("svg");
+  const layer = svg.querySelector(".xhair-layer");
+  const [xl, dot] = [layer.querySelector("line"), layer.querySelector("circle")];
+  const tip = box.querySelector(".chart-tip");
+  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  svg.addEventListener("pointermove", (e) => {
+    const c = cpuChart;
+    if (!c) return;
+    const px = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
+    let best = c.points[0];
+    for (const p of c.points) if (Math.abs(c.x(p.t) - px) < Math.abs(c.x(best.t) - px)) best = p;
+    const bx = c.x(best.t);
+    xl.setAttribute("x1", bx);
+    xl.setAttribute("x2", bx);
+    dot.setAttribute("cx", bx);
+    dot.setAttribute("cy", c.y(best.avgPct));
+    layer.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div class="t">${esc(when(best.t))}</div><div class="r"><span>Average</span><b>${fmtPct(best.avgPct)}</b></div>` +
+      `<div class="r"><span>Peak</span><b>${fmtPct(best.maxPct)}</b></div>` +
+      (best.stealPct >= 1 ? `<div class="r"><span>Steal</span><b>${fmtPct(best.stealPct)}</b></div>` : "");
+    tip.hidden = false;
+    const scale = svg.getBoundingClientRect().width / c.W;
+    let left = bx * scale + 14;
+    if (left + tip.offsetWidth > box.clientWidth) left = bx * scale - tip.offsetWidth - 14;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${c.T * scale}px`;
+  });
+  svg.addEventListener("pointerleave", () => { layer.setAttribute("visibility", "hidden"); tip.hidden = true; });
+}
+
+async function loadCpuChart() {
+  try {
+    const hours = cpuHours;
+    const r = await api(`/api/system/cpu?hours=${hours}`);
+    if (hours !== cpuHours) return;
+    drawCpu(r.points, hours);
+  } catch (err) {
+    $("sv-cpu-chart").innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+}
+
+const CPU_BADGE = { ok: ["up", "Normal"], warn: ["slow", "High"], critical: ["down", "Busy"] };
 
 function renderServer(sys) {
   const tiles = [];
+  if (sys.cpu) {
+    const c = sys.cpu;
+    const shown = c.avg5m ?? c.pct;
+    const [cls, word] = CPU_BADGE[c.level] ?? CPU_BADGE.ok;
+    const steal = c.steal5m >= 5 ? ` · ${Math.round(c.steal5m)}% steal` : "";
+    const sub = `<span title="Average over the last 5 minutes. Load average (1, 5, 15 minutes): ${c.load.map((v) => v.toFixed(2)).join(", ")}${c.steal5m >= 5 ? ". Steal is CPU time the host gave to other machines." : ""}">${c.cores} core${c.cores === 1 ? "" : "s"}${c.pct != null ? ` · now ${Math.round(c.pct)}%` : ""}${steal}</span>`;
+    tiles.push(tile("CPU", shown == null ? "–" : `${Math.round(shown)}<small>%</small>`, sub,
+      meter(shown ?? 0, c.level), "cpu", `<span class="status ${cls}" title="Average over the last 5 minutes">${word}</span>`));
+  }
   if (sys.disk) {
     const d = sys.disk;
     tiles.push(tile("Disk", `${d.usedPct}<small>%</small>`, `${fmtBytes(d.usedBytes)} of ${fmtBytes(d.totalBytes)} · ${fmtBytes(d.freeBytes)} free`, meter(d.usedPct, d.level), "server", levelBadge(d.level)));
@@ -173,4 +281,12 @@ export function initServer() {
     showActivity();
   });
   $("ac-more").addEventListener("click", () => showActivity(true));
+  $("sv-cpu-range").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-hours]");
+    if (!b) return;
+    cpuHours = Number(b.dataset.hours);
+    document.querySelectorAll("#sv-cpu-range [data-hours]").forEach((x) => x.classList.toggle("active", x === b));
+    void loadCpuChart();
+  });
+  document.addEventListener("themechange", () => { if (!$("tab-server").hidden) void loadCpuChart(); });
 }
