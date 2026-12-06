@@ -11,7 +11,7 @@ An app can encrypt each record on the device before saving it with [App Data](ap
 2. The page shows a QR code with a link code and the browser's public key, plus a six-digit **check number**.
 3. In your app, choose **Link a browser** and scan the code. The app shows who is asking and the same check number. If the numbers match, approve.
 4. The app encrypts its data key for that browser's public key and sends the sealed key to Heaven, which passes it to the browser. Only that browser can open it.
-5. The browser opens the key, reads that app user's records through a read-only grant, and decrypts them in the page.
+5. The browser opens the key, reads that app user's records through a read-only grant, and decrypts them in the page, where you can browse them or [query them](#query-the-data) like MongoDB.
 
 Access ends when the time the phone chose is up (15 minutes by default), after 15 minutes without activity in the page, when you click **Lock**, close the tab or log out, or when the phone revokes it. Nothing is stored in the browser.
 
@@ -20,6 +20,43 @@ Access ends when the time the phone chose is up (15 minutes by default), after 1
 An account needs the **Apps → Unlock encrypted data** permission on the app (super admins and admins have it). Without it, the **View encrypted data** button isn't shown and the API answers `403`. The permission only lets an account **ask**: the app user's phone still decides.
 
 Each request goes to the user whose phone approves it, and the browser sees only that user's records. A request can only be used by the browser session that made it.
+
+## Query the data
+
+Once the phone approves, switch the viewer from **Browse** to **Query** and type a query as you would in the MongoDB shell. Press **Run** (or Ctrl/⌘ + Enter). Queries run in the page over the records it decrypted: nothing is sent to Heaven, and the time limits above still apply.
+
+```js
+// Every collection at once, or db.<collection>.find(...) for one
+find({ kind: "expense", "data.amount": { $gt: 50 } }).sort({ "data.date": -1 }).limit(20)
+
+// Totals and averages per category
+aggregate([
+  { $match: { kind: "expense" } },
+  { $group: { _id: "$data.category", total: { $sum: "$data.amount" }, average: { $avg: "$data.amount" }, count: { $sum: 1 } } },
+  { $sort: { total: -1 } }
+])
+
+// Totals per month (UTC; add timezone: "Europe/London" to use a time zone)
+aggregate([
+  { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$data.date" } }, total: { $sum: "$data.amount" } } },
+  { $sort: { _id: 1 } }
+])
+```
+
+Each document is the record's decrypted JSON plus `_id` (the document id), `_collection` and `_updatedAt` (when Heaven last stored it). Reach nested fields with dots, like `"data.amount"`.
+
+| | Supported |
+|---|---|
+| Commands | `find(filter, projection)` with `.sort()`, `.skip()`, `.limit()`, `.count()`; `findOne`, `countDocuments`, `distinct(field, filter)`, `aggregate([...])`, `show collections` |
+| Filters | `$eq` `$ne` `$gt` `$gte` `$lt` `$lte` `$in` `$nin` `$exists` `$regex` (or `/text/i`) `$not` `$and` `$or` `$nor` `$size` `$all` `$elemMatch` `$type` `$expr` |
+| Stages | `$match` `$group` `$sort` `$limit` `$skip` `$project` `$addFields` `$set` `$unset` `$unwind` `$count` `$sortByCount` |
+| In `$group` | `$sum` `$avg` `$min` `$max` `$count` `$first` `$last` `$push` `$addToSet` |
+| Expressions | Arithmetic (`$add`, `$subtract`, `$multiply`, `$divide`, `$round`...), text (`$concat`, `$toLower`, `$split`...), comparisons, `$cond`, `$ifNull`, and dates (`$year`, `$month`, `$dayOfMonth`, `$dateToString`...) |
+| Values | Like the shell: unquoted field names, single or double quotes, trailing commas, `ISODate("2026-01-01")`, `new Date(...)`, `/regex/i` |
+
+- **Dates:** `ISODate(...)` also compares with times stored as numbers (seconds or milliseconds since 1970) and as ISO text, so `{ "data.date": { $gte: ISODate("2026-01-01") } }` works whichever way the app saves dates.
+- **Read-only:** commands that change data, `$lookup` and JavaScript (`$where`, `$function`) aren't available.
+- **Export CSV** saves the last result, all of its rows, as a file. That file holds the **decrypted** data, so keep it somewhere safe.
 
 ## Store records the viewer can read
 

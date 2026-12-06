@@ -15,6 +15,18 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.16.0 · Thermal
+
+**Query encrypted app data like MongoDB.** After the phone approves, the encrypted data viewer has a **Query** tab
+next to **Browse**: type `find(...)`, `aggregate([...])`, `countDocuments(...)` or `distinct(...)` as in the MongoDB
+shell, with filters (`$gt`, `$in`, `$regex`, `$or`...), sorting, projections and pipeline stages (`$match`, `$group`
+with `$sum`, `$avg`, `$min`, `$max`, `$count`, `$unwind`, `$project`...), including totals per month with
+`$dateToString`. Example queries are made from the app's own fields. Results show as a table and export as CSV.
+
+Queries run in the page over the records it decrypted, so Heaven still never sees the key or the data. The viewer
+stays a single pinned script: the query parser reads values only (no `eval`, no JavaScript in queries), and it can't
+change data.
+
 ## v0.15.0 · Stratus
 
 **View encrypted app data with your phone's approval.** Apps can encrypt their records on the device, so Heaven
