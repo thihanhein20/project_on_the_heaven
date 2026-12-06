@@ -1,9 +1,9 @@
 import { enter, initAccount, showGate, showLogin } from "./account.js";
-import { $, api, can, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onGate, onUnauthorized, setTheme, toast } from "./common.js";
+import { $, api, can, copyWithFeedback, currentTheme, esc, fmtBytes, initDialogs, onGate, onUnauthorized, setSystemStatus, setTheme, statTile, toast } from "./common.js";
 import { initTeam, showTeam } from "./team.js";
 import { initExplorer, showExplorer } from "./explorer.js";
 import { initStorage, showStorage } from "./storage.js";
-import { refreshApps, showApps } from "./apps.js";
+import { refreshApps, setAppsCount, showApps } from "./apps.js";
 import { ago, autoRefreshActivity, initServer, refreshBanner, showActivity, showServer } from "./server.js";
 
 const SLOW_MS = 100;
@@ -36,6 +36,8 @@ function sizeText(size, engine) {
 
 // ---------- views ----------
 function showApp() {
+  $("host-name").textContent = location.host;
+  if (can("apps.view")) api("/api/apps").then((apps) => setAppsCount(apps.length), () => {});
   route();
   clearInterval(refreshTimer);
   refreshTimer = setInterval(refresh, REFRESH_MS);
@@ -260,14 +262,14 @@ async function renderHomeStats(dbs, seq) {
   const bytes = buckets.reduce((n, b) => n + b.usage.bytes, 0);
   const files = buckets.reduce((n, b) => n + b.usage.files, 0);
   const tiles = [
-    ["Databases", `${dbs.length}`, perEngine || "None yet"],
-    ["Healthy", `${up}<small>/ ${dbs.length}</small>`,
-      down ? `<span class="status down">${down} not responding</span>` : dbs.length ? "All responding" : "Nothing to check yet"],
-    ["Average latency", avg == null ? "–" : `${fmtMs(avg)}<small>ms</small>`, "Last 24 hours, all databases"],
-    ["Storage used", fmtBytes(bytes), `${files.toLocaleString()} file${files === 1 ? "" : "s"} in ${buckets.length} bucket${buckets.length === 1 ? "" : "s"}`],
+    ["db", "Databases", `${dbs.length}`, perEngine || "None yet"],
+    ["check", "Healthy", `${up}<small>/ ${dbs.length}</small>`,
+      down ? `<span class="status down">${down} not responding</span>` : dbs.length ? `<span class="ok-text">All responding</span>` : "Nothing to check yet"],
+    ["gauge", "Average latency", avg == null ? "–" : `${fmtMs(avg)}<small>ms</small>`, "Last 24 hours, all databases"],
+    ["folder", "Storage used", fmtBytes(bytes), `${files.toLocaleString()} file${files === 1 ? "" : "s"} in ${buckets.length} bucket${buckets.length === 1 ? "" : "s"}`],
   ];
-  $("home-stats").innerHTML = tiles.map(([label, value, sub]) =>
-    `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`).join("");
+  $("home-stats").innerHTML = tiles.map(([icon, label, value, sub]) => statTile({ icon, label, value, sub })).join("");
+  setSystemStatus("databases", down ? [{ level: "critical", text: `${down} database${down === 1 ? "" : "s"} not responding` }] : []);
 }
 
 let refreshSeq = 0; // only the newest refresh may draw: a slow, older one must not overwrite it
@@ -354,7 +356,7 @@ async function loadDetail(id) {
       ["95th percentile", ms(lat?.p95Ms), "95% of checks were faster"],
       ["Uptime", fmtPct(lat?.uptimePct), `${(lat?.checks ?? 0).toLocaleString()} checks in 24 hours`],
       ["Size", size?.bytes ?? "–", size ? `${size.items}${db.engine === "redis" ? " · in memory" : ""}` : "Measured every 5 minutes"],
-    ].map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
+    ].map(([label, value, sub]) => statTile({ label, value, sub })).join("");
     renderConn();
     $("d-failures").innerHTML = db.recentFailures.length
       ? `<div class="panel-head"><div><h2>Recent failures</h2><p class="muted small">The last checks that did not get an answer.</p></div></div><ul class="failures">${db.recentFailures.map((f) =>

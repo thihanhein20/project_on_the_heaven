@@ -195,7 +195,8 @@ function renderChip() {
   if (!u) return;
   $("me-avatar").textContent = initials(u.name, u.email);
   $("me-name").textContent = u.name;
-  $("me-role").textContent = u.role.name;
+  $("me-role").textContent = u.kind === "user" && u.email ? u.email : u.role.name;
+  $("me-button").title = `Your account · ${u.role.name}`;
   // A reminder until two-factor login is on (not for the server key, which has no profile).
   $("me-2fa").hidden = u.totpEnabled || u.kind !== "user";
 }

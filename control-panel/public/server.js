@@ -1,8 +1,9 @@
 // Server page (disk, memory, space used), Activity page and the warning banner.
-import { $, api, esc, fmtBytes, toast } from "./common.js";
+import { $, api, esc, fmtBytes, setSystemStatus, statTile, toast } from "./common.js";
 
 const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" })[e] ?? e;
 const LEVEL_CLASS = { ok: "", warn: "slow", critical: "down" };
+const levelBadge = (level) => `<span class="status ${LEVEL_CLASS[level] || "up"}">${{ ok: "Normal", warn: "High", critical: "Nearly full" }[level] ?? "Normal"}</span>`;
 
 export function ago(date) {
   if (!date) return "never";
@@ -18,8 +19,7 @@ function meter(pct, level) {
   return `<div class="meter" data-level="${level ?? "ok"}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><span style="width:${p}%"></span></div>`;
 }
 
-const tile = (label, value, sub, extra = "") =>
-  `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div>${extra}<div class="sub">${sub}</div></div>`;
+const tile = (label, value, sub, extra = "", icon = "", badge = "") => statTile({ icon, label, value, sub, extra, badge });
 
 // ---------------- banner (every page) ----------------
 
@@ -28,6 +28,7 @@ export function renderBanner(sys) {
   const problems = [];
   if (sys?.disk && sys.disk.level !== "ok") problems.push({ level: sys.disk.level, text: `Server disk is ${sys.disk.usedPct}% full (${fmtBytes(sys.disk.freeBytes)} free).` });
   if (sys?.redis && sys.redis.level !== "ok") problems.push({ level: sys.redis.level, text: `Redis memory is ${sys.redis.usedPct}% full: writes fail when it reaches 100%.` });
+  setSystemStatus("server", problems.map((p) => ({ level: p.level, text: p.level === "critical" ? "Server needs attention" : "Server warning" })));
   const el = $("sys-banner");
   el.hidden = problems.length === 0;
   if (!problems.length) return;
@@ -56,22 +57,23 @@ function renderServer(sys) {
   const tiles = [];
   if (sys.disk) {
     const d = sys.disk;
-    tiles.push(tile("Disk", `${d.usedPct}<small>%</small>`, `${fmtBytes(d.usedBytes)} of ${fmtBytes(d.totalBytes)} · ${fmtBytes(d.freeBytes)} free`, meter(d.usedPct, d.level)));
+    tiles.push(tile("Disk", `${d.usedPct}<small>%</small>`, `${fmtBytes(d.usedBytes)} of ${fmtBytes(d.totalBytes)} · ${fmtBytes(d.freeBytes)} free`, meter(d.usedPct, d.level), "server", levelBadge(d.level)));
   }
   const m = sys.memory;
   const swap = m.swapTotalBytes ? `swap ${fmtBytes(m.swapUsedBytes)} of ${fmtBytes(m.swapTotalBytes)}` : "no swap";
+  const memLevel = m.usedPct >= 95 ? "critical" : m.usedPct >= 85 ? "warn" : "ok";
   tiles.push(tile("Memory", `${m.usedPct}<small>%</small>`, `${fmtBytes(m.totalBytes - m.availableBytes)} of ${fmtBytes(m.totalBytes)} · ${swap}`,
-    meter(m.usedPct, m.usedPct >= 95 ? "critical" : m.usedPct >= 85 ? "warn" : "ok")));
+    meter(m.usedPct, memLevel), "memory", levelBadge(memLevel)));
   if (sys.redis) {
     const r = sys.redis;
     tiles.push(r.maxBytes
-      ? tile("Redis memory", `${r.usedPct}<small>%</small>`, `${fmtBytes(r.usedBytes)} of ${fmtBytes(r.maxBytes)} limit`, meter(r.usedPct, r.level))
-      : tile("Redis memory", fmtBytes(r.usedBytes), "No limit set"));
+      ? tile("Redis memory", `${r.usedPct}<small>%</small>`, `${fmtBytes(r.usedBytes)} of ${fmtBytes(r.maxBytes)} limit`, meter(r.usedPct, r.level), "db", levelBadge(r.level))
+      : tile("Redis memory", fmtBytes(r.usedBytes), "No limit set", "", "db"));
   }
   const b = sys.lastBackup;
   tiles.push(tile("Last backup", b ? ago(b.at) : "–",
-    b ? `<span class="status ${{ info: "up", warn: "slow", error: "down" }[b.level]}">${{ info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]}</span> ${esc(new Date(b.at).toLocaleString())}`
-      : "None reported yet. See scripts/backup.sh"));
+    b ? esc(new Date(b.at).toLocaleString()) : "None reported yet. See scripts/backup.sh", "", "archive",
+    b ? `<span class="status ${{ info: "up", warn: "slow", error: "down" }[b.level]}">${{ info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]}</span>` : ""));
   $("sv-stats").innerHTML = tiles.join("");
 
   const rows = [
