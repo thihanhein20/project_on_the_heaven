@@ -1039,8 +1039,10 @@ const state = {
   grant: null,
   records: new Map(), // "collection/id" → { collection, id, updatedAt, value | null, error }
   group: null, tab: null, search: "",
+  selected: null, // "collection/id" of the record open in the detail panel
+  browse: null, // { rows, columns } Browse shows
   mode: "browse", // or "query"
-  result: null, // { columns, flat } of the last query
+  result: null, // { columns, flat, ms, shown } of the last query
   timers: [],
   lastInput: Date.now(),
 };
@@ -1101,9 +1103,14 @@ async function startLink() {
   $("link-id").textContent = state.link.display;
   $("link-expired").hidden = true;
   $("link-waiting").hidden = false;
+  $("new-code").hidden = true;
   show("link");
   const expires = new Date(state.link.expiresAt).getTime();
-  const tick = () => { $("link-countdown").textContent = mmss(expires - Date.now()); };
+  const total = Math.max(1, expires - Date.now());
+  const tick = () => {
+    $("link-countdown").textContent = mmss(expires - Date.now());
+    $("link-bar").style.width = `${Math.max(0, Math.min(1, (expires - Date.now()) / total)) * 100}%`;
+  };
   tick();
   state.timers.push(setInterval(tick, 1000));
   state.timers.push(setInterval(() => void poll(), POLL_MS));
@@ -1123,6 +1130,7 @@ async function poll() {
   $("link-waiting").hidden = true;
   $("link-expired").hidden = false;
   $("link-expired-text").textContent = s.status === "denied" ? "The phone declined this request." : "This code expired.";
+  $("new-code").hidden = false;
 }
 
 // ---------- step 2: open the sealed key, then read and decrypt ----------
@@ -1152,13 +1160,17 @@ async function unlock(grant) {
   }
   $("grant-by").textContent = grant.appUser.label ? `Unlocked by ${grant.appUser.label}` : "Unlocked on a phone";
   show("data");
+  $("session").hidden = false;
+  $("modes").hidden = false;
   render();
   setMode(state.mode);
   const ends = new Date(grant.expiresAt).getTime();
+  const total = Math.max(1, ends - Date.now());
   const tick = () => {
     const left = ends - Date.now();
     const idleLeft = IDLE_MS - (Date.now() - state.lastInput);
     $("grant-countdown").textContent = mmss(Math.min(left, idleLeft));
+    $("grant-bar").style.width = `${Math.max(0, Math.min(1, left / total, idleLeft / IDLE_MS)) * 100}%`;
     if (left <= 0) return lockAndShow("Its time is up.");
     if (idleLeft <= 0) return lockAndShow("Nothing happened for 15 minutes.");
   };
@@ -1195,54 +1207,188 @@ async function loadRecords() {
 
 // ---------- step 3: show ----------
 
+/** "firstDue" → "First due", "f.createdAt" → "Created", "colour_hex" → "Colour hex". */
+export function humanize(path) {
+  const last = String(path).split(".").pop().replace(/^_+/, "");
+  const words = last
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_-]+/g, " ")
+    .trim().split(/\s+/).filter(Boolean);
+  if (words.length > 1 && /^at$/i.test(words[words.length - 1])) words.pop();
+  if (!words.length) return String(path);
+  const text = words.map((w) => (/^[A-Z0-9]+$/.test(w) && w.length > 1 ? w : w.toLowerCase())).join(" ");
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** "kind" → "Kinds"; a short or odd field name → "Groups". */
+export function groupLabel(field) {
+  if (!field) return "Collections";
+  const h = humanize(field);
+  return h.length < 3 || /s$/i.test(h) ? "Groups" : `${h}s`;
+}
+
+const HEX = /^#?([0-9a-f]{6}|[0-9a-f]{8})$/i;
+const LOOKS_LIKE_ID = /^(?=.*\d)[0-9A-Za-z-]{20,}$/;
+const isEmpty = (v) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
+const isDateValue = (c, v) => v instanceof Date || (typeof v === "number" && v >= DAY_MIN && v <= DAY_MAX && DATE_FIELD.test(String(c).split(".").pop()));
+
+/** A table cell: short dates, right-aligned numbers, a swatch for colours, monospace for ids. */
+function cell(c, v, first = false) {
+  const td = (cls, html, title) => `<td${cls || first ? ` class="${[first ? "first" : "", cls].filter(Boolean).join(" ")}"` : ""}${title ? ` title="${esc(title)}"` : ""}>${html}</td>`;
+  if (isEmpty(v)) return td("muted", "—");
+  if (isDateValue(c, v)) {
+    const d = v instanceof Date ? v : new Date(v * 1000);
+    if (Number.isNaN(d.getTime())) return td("", "Invalid date");
+    const opts = { day: "numeric", month: "short" };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    if (d.getHours() || d.getMinutes()) Object.assign(opts, { hour: "numeric", minute: "2-digit" });
+    return td("time", esc(d.toLocaleString(undefined, opts)), d.toLocaleString());
+  }
+  if (typeof v === "number") return td("num", esc(v.toLocaleString(undefined, { maximumFractionDigits: 6 })));
+  if (typeof v === "string" && HEX.test(v)) return td("mono", `<span class="swatch" data-hex="${esc(v.replace("#", "").slice(0, 6))}"></span>${esc(v)}`);
+  const text = formatValue(c, v);
+  const mono = typeof v === "string" && (LOOKS_LIKE_ID.test(v) || /^[a-z][\w-]*(\.[a-z][\w-]*)+$/.test(v));
+  return td(mono ? "mono" : "", esc(text), text.length > 30 ? text : "");
+}
+
+/** Colour swatches get their colour here: the page's CSP allows no inline style attributes. */
+function paintSwatches(root) {
+  for (const s of root.querySelectorAll(".swatch[data-hex]")) s.style.background = `#${s.dataset.hex}`;
+}
+
+/** Table headers: the common "f." of every column is left out; the full path is in the tooltip. */
+function headerLabels(columns, keep = []) {
+  const own = columns.filter((c) => !keep.includes(c));
+  const parents = new Set(own.map((c) => (c.includes(".") ? c.split(".")[0] : "")));
+  const prefix = own.length && parents.size === 1 && !parents.has("") ? `${[...parents][0]}.` : "";
+  return { prefix, label: (c) => (prefix && c.startsWith(prefix) ? c.slice(prefix.length) : c) };
+}
+
+const NAME_FIELDS = ["name", "title", "label", "subject"];
+const nameOf = (r) => {
+  const f = flatten(r.value);
+  const k = Object.keys(f).find((p) => NAME_FIELDS.includes(p.split(".").pop().toLowerCase()) && typeof f[p] === "string" && f[p]);
+  return k ? f[k] : r.id;
+};
+const groupOf = (r) => (state.group ? String(r.value[state.group] ?? "other") : r.collection);
+
+/** The rows Browse shows: the open group, searched, newest first, with the columns that have a value. */
+function browseRows() {
+  const opened = [...state.records.values()].filter((r) => r.value && r.error !== "locked");
+  const inTab = opened.filter((r) => state.tab === "*" || groupOf(r) === state.tab);
+  const all = inTab.map((r) => ({ r, f: flatten(r.value) }));
+  const q = state.search.trim().toLowerCase();
+  const rows = q ? all.filter(({ f }) => Object.values(f).some((v) => formatValue("", v).toLowerCase().includes(q))) : all;
+  rows.sort((a, b) => String(b.r.updatedAt).localeCompare(String(a.r.updatedAt)));
+
+  const skip = new Set(["id", state.group].filter(Boolean));
+  const seen = [];
+  for (const { f } of all.slice(0, 2000)) for (const k of Object.keys(f)) if (!skip.has(k) && !seen.includes(k)) seen.push(k);
+  const columns = seen.filter((c) => all.some(({ f }) => !isEmpty(f[c])));
+  const name = columns.find((c) => NAME_FIELDS.includes(c.split(".").pop().toLowerCase()));
+  if (name) columns.splice(columns.indexOf(name), 1), columns.unshift(name);
+  return { opened, rows, columns, hidden: seen.length - columns.length, name };
+}
+
+const BROWSE_ROWS = 500;
+
 function render() {
-  const rows = [...state.records.values()];
-  const opened = rows.filter((r) => r.value && r.error !== "locked");
-  const failed = rows.filter((r) => r.error === "locked").length;
-  const plain = rows.filter((r) => r.error === "plain").length;
+  const records = [...state.records.values()];
+  const failed = records.filter((r) => r.error === "locked").length;
+  const plain = records.filter((r) => r.error === "plain").length;
+  const opened = records.filter((r) => r.value && r.error !== "locked");
   state.group = groupField(opened.map((r) => r.value));
   const groups = new Map();
-  for (const r of opened) {
-    const g = state.group ? String(r.value[state.group] ?? "other") : r.collection;
-    groups.set(g, (groups.get(g) ?? 0) + 1);
-  }
-  const names = [...groups.keys()].sort();
+  for (const r of opened) groups.set(groupOf(r), (groups.get(groupOf(r)) ?? 0) + 1);
+  const names = [...groups.keys()].sort((a, b) => a.localeCompare(b));
   if (state.tab !== "*" && !groups.has(state.tab)) state.tab = names[0] ?? "*";
-  $("tabs").innerHTML = [["*", opened.length], ...names.map((n) => [n, groups.get(n)])].map(([n, c]) =>
-    `<button type="button" class="tab${state.tab === n ? " active" : ""}" data-tab="${esc(n)}">${n === "*" ? "All" : esc(n)}<span class="count">${c}</span></button>`).join("");
 
-  const notes = [];
-  notes.push(`${opened.length.toLocaleString()} record${opened.length === 1 ? "" : "s"}`);
+  $("side-label").textContent = groupLabel(state.group);
+  const button = (n, c) => `<button type="button" role="tab" class="${n === "*" ? "all" : ""}${state.tab === n ? " active" : ""}" aria-selected="${state.tab === n}" data-tab="${esc(n)}"><span>${n === "*" ? "All" : esc(n)}</span><span class="count">${c.toLocaleString()}</span></button>`;
+  $("tabs").innerHTML = button("*", opened.length) + (names.length ? "<hr />" : "") + names.map((n) => button(n, groups.get(n))).join("");
+
+  const { rows, columns, hidden, name } = browseRows();
+  const title = state.tab === "*" ? "All records" : state.tab;
+  $("browse-title").textContent = title;
+  $("browse-title").classList.toggle("all", state.tab === "*");
+  $("search").placeholder = state.tab === "*" ? "Search" : `Search in ${state.tab}`;
+
+  const notes = [`${rows.length.toLocaleString()} record${rows.length === 1 ? "" : "s"}`];
+  if (hidden) notes.push(`${hidden} empty column${hidden === 1 ? "" : "s"} hidden`);
   if (failed) notes.push(`${failed.toLocaleString()} couldn't be opened with this key`);
   if (plain) notes.push(`${plain.toLocaleString()} not encrypted`);
   $("summary").textContent = notes.join(" · ");
 
-  const q = state.search.trim().toLowerCase();
-  let shown = opened.filter((r) => state.tab === "*" || (state.group ? String(r.value[state.group] ?? "other") : r.collection) === state.tab);
-  const flat = shown.map((r) => ({ r, f: flatten(r.value) }));
-  const filtered = q ? flat.filter(({ f }) => Object.values(f).some((v) => formatValue("", v).toLowerCase().includes(q))) : flat;
-  filtered.sort((a, b) => String(b.r.updatedAt).localeCompare(String(a.r.updatedAt)));
-
-  const skip = new Set(["id", state.group].filter(Boolean));
-  const columns = [];
-  for (const { f } of filtered.slice(0, 500)) for (const k of Object.keys(f)) if (!skip.has(k) && !columns.includes(k)) columns.push(k);
-  // "f.amount" → "amount" when every column sits inside the same object.
-  const parents = new Set(columns.map((c) => (c.includes(".") ? c.split(".")[0] : "")));
-  const strip = parents.size === 1 && !parents.has("") ? `${[...parents][0]}.` : "";
-  const label = (c) => (strip && c.startsWith(strip) ? c.slice(strip.length) : c);
-
-  const limit = 500;
-  $("table").innerHTML = filtered.length
-    ? `<table><thead><tr>${columns.map((c) => `<th>${esc(label(c))}</th>`).join("")}<th>Updated</th></tr></thead><tbody>${
-      filtered.slice(0, limit).map(({ r, f }) => `<tr title="${esc(r.collection)}/${esc(r.id)}">${columns.map((c) => `<td>${esc(formatValue(c, f[c]))}</td>`).join("")}<td class="muted">${esc(new Date(r.updatedAt).toLocaleString())}</td></tr>`).join("")
+  const labels = columns.map(humanize);
+  const saved = labels.includes("Updated") ? "Saved" : "Updated";
+  state.browse = { rows, columns };
+  $("table").innerHTML = rows.length
+    ? `<table class="clickable"><thead><tr>${columns.map((c, i) => `<th title="${esc(c)}"${rows.some(({ f }) => typeof f[c] === "number" && !isDateValue(c, f[c])) ? ` class="num"` : ""}>${esc(labels[i])}</th>`).join("")}<th>${saved}</th></tr></thead><tbody>${
+      rows.slice(0, BROWSE_ROWS).map(({ r, f }) => {
+        const key = `${r.collection}/${r.id}`;
+        const cells = columns.map((c) => cell(c, f[c], c === name)).join("");
+        return `<tr data-key="${esc(key)}"${state.selected === key ? ` class="selected"` : ""}>${cells}${cell("updatedAt", new Date(r.updatedAt))}</tr>`;
+      }).join("")
     }</tbody></table>`
-    : `<p class="empty">${q ? "Nothing matches." : "No records here."}</p>`;
-  $("table-note").textContent = filtered.length > limit ? `Showing the ${limit} newest of ${filtered.length.toLocaleString()}. Search to narrow it down.` : "";
+    : `<p class="empty">${state.search.trim() ? "Nothing matches." : "No records here."}</p>`;
+  paintSwatches($("table"));
+  $("table-note").textContent = rows.length > BROWSE_ROWS ? `Showing the ${BROWSE_ROWS} newest of ${rows.length.toLocaleString()}. Search to narrow it down, or export them all.` : "";
+  $("export-browse").disabled = !rows.length;
+  renderDetail();
+}
+
+/** The record picked in the table, field by field. */
+function renderDetail() {
+  const r = state.selected ? state.records.get(state.selected) : null;
+  const shown = r && state.browse?.rows.some((x) => x.r === r);
+  $("detail").hidden = !shown;
+  if (!shown) {
+    $("detail-list").replaceChildren();
+    return;
+  }
+  $("detail-title").textContent = nameOf(r);
+  const items = [];
+  const add = (k, title, v) => {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    dt.title = title;
+    const dd = document.createElement("dd");
+    dd.textContent = isDateValue(title, v)
+      ? (v instanceof Date ? v : new Date(v * 1000)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })
+      : formatValue(title, v);
+    items.push(dt, dd);
+  };
+  const f = flatten(r.value);
+  const keys = Object.keys(f).filter((k) => k !== state.group && k !== "id");
+  const { label } = headerLabels(keys);
+  for (const k of keys) add(label(k), k, f[k]);
+  add("id", "id", r.id);
+  add("saved", "When Heaven last stored it", new Date(r.updatedAt));
+  $("detail-list").replaceChildren(...items);
+}
+
+async function copyJson() {
+  const r = state.selected ? state.records.get(state.selected) : null;
+  if (!r) return;
+  const b = $("copy-json");
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(r.value, null, 2));
+    b.lastChild.textContent = "Copied";
+  } catch {
+    b.lastChild.textContent = "Couldn't copy";
+  }
+  setTimeout(() => { b.lastChild.textContent = "Copy JSON"; }, 1500);
+}
+
+function exportBrowse() {
+  if (!state.browse?.rows.length) return;
+  const columns = ["_id", ...state.browse.columns, "_updatedAt"];
+  const flat = state.browse.rows.map(({ r, f }) => ({ ...f, _id: r.id, _updatedAt: new Date(r.updatedAt) }));
+  saveCsv(toCsv(columns, flat), state.tab === "*" ? "all" : state.tab);
 }
 
 // ---------- queries ----------
 
-const QUERY_ROWS = 1000;
+const QUERY_PAGE = 100;
 
 function setMode(mode) {
   state.mode = mode;
@@ -1252,7 +1398,6 @@ function setMode(mode) {
   }
   $("browse-pane").hidden = mode !== "browse";
   $("query-pane").hidden = mode !== "query";
-  $("search").hidden = mode !== "browse";
   if (mode === "query") {
     if (!$("examples").childElementCount) renderExamples();
     $("query").focus();
@@ -1275,25 +1420,63 @@ function renderExamples() {
   const fields = Object.entries(flatten(inKind[0] ?? {})).filter(([k]) => !k.startsWith("_"));
   const amount = fields.find(([k, v]) => typeof v === "number" && !DATE_FIELD.test(k.split(".").pop()))?.[0];
   const date = fields.find(([k, v]) => typeof v === "number" && DATE_FIELD.test(k.split(".").pop()))?.[0];
-  list.push(`find(${match}).sort({ ${date ? fieldKey(date) : "_updatedAt"}: -1 }).limit(20)`);
-  if (amount) list.push(`find({ ${kind ? `${fieldKey(g)}: ${JSON.stringify(kind)}, ` : ""}${fieldKey(amount)}: { $gt: 10 } })`);
-  if (g) list.push(`aggregate([\n  { $group: { _id: "$${g}", count: { $sum: 1 } } },\n  { $sort: { count: -1 } }\n])`);
+  const what = kind ? `${kind} records` : "records";
+  const amountName = amount ? humanize(amount) : "";
+  const groupName = g && humanize(g).length > 2 ? humanize(g).toLowerCase() : "group";
+  list.push([`Latest 20 ${what}`, `find(${match}).sort({ ${date ? fieldKey(date) : "_updatedAt"}: -1 }).limit(20)`]);
+  if (amount) list.push([`${kind ? `${kind}: ` : "Records with "}${amountName.toLowerCase()} over 10`, `find({ ${kind ? `${fieldKey(g)}: ${JSON.stringify(kind)}, ` : ""}${fieldKey(amount)}: { $gt: 10 } })`]);
+  if (g) list.push([`Records per ${groupName}`, `aggregate([\n  { $group: { _id: "$${g}", count: { $sum: 1 } } },\n  { $sort: { count: -1 } }\n])`]);
   if (amount) {
-    list.push(`aggregate([\n  { $match: ${match} },\n  { $group: { _id: null, total: { $sum: "$${amount}" }, average: { $avg: "$${amount}" }, count: { $sum: 1 } } }\n])`);
+    list.push([`${amountName}: total and average`, `aggregate([\n  { $match: ${match} },\n  { $group: { _id: null, total: { $sum: "$${amount}" }, average: { $avg: "$${amount}" }, count: { $sum: 1 } } }\n])`]);
   }
   if (amount && date) {
-    list.push(`aggregate([\n  { $match: ${match} },\n  { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$${date}" } }, total: { $sum: "$${amount}" } } },\n  { $sort: { _id: 1 } }\n])`);
+    list.push([`${amountName} per month`, `aggregate([\n  { $match: ${match} },\n  { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$${date}" } }, total: { $sum: "$${amount}" } } },\n  { $sort: { _id: 1 } }\n])`]);
   }
-  list.push("show collections");
-  $("examples").replaceChildren(...list.map((q) => {
+  list.push(["List collections", "show collections"]);
+  $("examples").replaceChildren(...list.map(([name, q]) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "chip";
-    b.textContent = q.replace(/\s*\n\s*/g, " ");
     b.dataset.query = q;
     b.title = q;
+    const t = document.createElement("b");
+    t.textContent = name;
+    const c = document.createElement("code");
+    c.textContent = q.replace(/\s*\n\s*/g, " ");
+    b.append(t, c);
     return b;
   }));
+  markExample();
+}
+
+function markExample() {
+  const text = $("query").value.trim();
+  for (const b of $("examples").children) b.classList.toggle("active", b.dataset.query === text);
+}
+
+const TOKENS = /("(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?)|(\$[A-Za-z_]\w*)|(-?\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b)|([A-Za-z_]\w*)(?=\s*\()/g;
+
+/** Colours the query: an overlay drawn under the textarea, which stays the real editor. */
+export function highlight(text) {
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(TOKENS)) {
+    out += esc(text.slice(at, m.index));
+    const cls = m[1] ? "str" : m[2] ? "op" : m[3] ? "num" : "fn";
+    out += `<span class="tok-${cls}">${esc(m[0])}</span>`;
+    at = m.index + m[0].length;
+  }
+  return out + esc(text.slice(at)) + "\n";
+}
+
+function syncEditor() {
+  const ta = $("query");
+  const lines = ta.value.split("\n").length;
+  $("query-hl").innerHTML = highlight(ta.value);
+  $("gutter").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+  ta.rows = Math.max(6, lines + 1);
+  $("query-hl").scrollLeft = ta.scrollLeft;
+  markExample();
 }
 
 function showQueryError(message) {
@@ -1302,6 +1485,7 @@ function showQueryError(message) {
   $("query-error").hidden = false;
   $("query-table").innerHTML = "";
   $("query-summary").textContent = "";
+  $("query-meta").textContent = "";
   $("query-note").textContent = "";
   $("export-csv").disabled = true;
 }
@@ -1317,37 +1501,56 @@ function runQueryNow() {
   }
   const ms = Math.max(1, Math.round(performance.now() - started));
   if ("value" in result) {
-    state.result = { columns: [result.label], flat: [{ [result.label]: result.value }] };
-    $("query-summary").textContent = `${ms} ms`;
-    $("query-table").innerHTML = `<p class="v-big">${esc(result.value.toLocaleString())}</p>`;
+    state.result = { columns: [result.label], flat: [{ [result.label]: result.value }], value: result.value, ms, shown: 1 };
   } else {
     const flat = result.rows.map((r) => (isPlain(r) ? flatten(r) : { value: r }));
-    const columns = resultColumns(flat);
-    state.result = { columns, flat };
-    $("query-summary").textContent = `${flat.length.toLocaleString()} result${flat.length === 1 ? "" : "s"} · ${ms} ms`;
-    $("query-table").innerHTML = flat.length
-      ? `<table><thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${
-        flat.slice(0, QUERY_ROWS).map((f) => `<tr>${columns.map((c) => `<td>${esc(formatValue(c, f[c]))}</td>`).join("")}</tr>`).join("")
-      }</tbody></table>`
-      : `<p class="empty">No results.</p>`;
+    state.result = { columns: resultColumns(flat), flat, ms, shown: QUERY_PAGE };
   }
-  const more = state.result.flat.length > QUERY_ROWS ? `Showing the first ${QUERY_ROWS.toLocaleString()}. Export CSV has all ${state.result.flat.length.toLocaleString()}.` : "";
-  $("query-note").textContent = [result.note, more].filter(Boolean).join(" ");
-  $("export-csv").disabled = !state.result.flat.length;
+  $("query-note").textContent = result.note ?? "";
+  renderResult();
 }
 
-/** Saves the last result as a CSV file. The file isn't encrypted: it holds the decrypted data. */
-function exportCsv() {
-  if (!state.result) return;
-  const blob = new Blob([toCsv(state.result.columns, state.result.flat)], { type: "text/csv;charset=utf-8" });
+function renderResult() {
+  const res = state.result;
+  if ("value" in res) {
+    $("query-summary").textContent = res.columns[0];
+    $("query-meta").textContent = `in ${res.ms} ms`;
+    $("query-table").innerHTML = `<p class="v-big">${esc(res.value.toLocaleString())}</p>`;
+  } else {
+    const { flat, columns } = res;
+    const { prefix, label } = headerLabels(columns, ["_id", "id", "_collection", "_updatedAt", state.group].filter(Boolean));
+    $("query-summary").textContent = `${flat.length.toLocaleString()} result${flat.length === 1 ? "" : "s"}`;
+    $("query-meta").innerHTML = `in ${res.ms} ms${prefix ? ` · fields shown without the <code>${esc(prefix)}</code> prefix` : ""}`;
+    const shown = Math.min(res.shown, flat.length);
+    const rest = flat.length - shown;
+    $("query-table").innerHTML = flat.length
+      ? `<table><thead><tr>${columns.map((c) => `<th title="${esc(c)}"${flat.some((f) => typeof f[c] === "number" && !isDateValue(c, f[c])) ? ` class="num"` : ""}>${esc(label(c))}</th>`).join("")}</tr></thead><tbody>${
+        flat.slice(0, shown).map((f) => `<tr>${columns.map((c) => cell(c, f[c])).join("")}</tr>`).join("")
+      }</tbody>${rest ? `<tfoot><tr><td colspan="${columns.length}">Showing ${shown.toLocaleString()} of ${flat.length.toLocaleString()}<button type="button" id="show-more">Show ${Math.min(rest, QUERY_PAGE).toLocaleString()} more</button></td></tr></tfoot>` : ""}</table>`
+      : `<p class="empty">No results.</p>`;
+    paintSwatches($("query-table"));
+  }
+  $("export-csv").disabled = !res.flat.length;
+}
+
+/** Saves CSV text as a file. The file isn't encrypted: it holds the decrypted data. */
+function saveCsv(text, what) {
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${state.app?.name ?? "data"}-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`;
+  const safe = (s) => String(s).replace(/[^\w.-]+/g, "_").slice(0, 60);
+  a.download = `${safe(state.app?.name ?? "data")}-${what ? `${safe(what)}-` : ""}${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Saves the whole last result, not only the rows shown. */
+function exportCsv() {
+  if (!state.result) return;
+  saveCsv(toCsv(state.result.columns, state.result.flat));
 }
 
 /** Forgets the last result and the examples (they're made from the data). The query text stays. */
@@ -1356,6 +1559,7 @@ function clearQuery() {
   if (!$("query-table")) return;
   $("query-table").innerHTML = "";
   $("query-summary").textContent = "";
+  $("query-meta").textContent = "";
   $("query-note").textContent = "";
   $("query-error").hidden = true;
   $("export-csv").disabled = true;
@@ -1371,9 +1575,19 @@ function lock(_reason) {
   state.aadPrefix = "";
   state.grant = null;
   state.records.clear();
+  state.selected = null;
+  state.browse = null;
   clearQuery();
-  if ($("table")) $("table").innerHTML = "";
-  if ($("qr")) $("qr").innerHTML = "";
+  if (!$("table")) return;
+  $("table").innerHTML = "";
+  $("tabs").replaceChildren();
+  $("summary").textContent = "";
+  $("detail").hidden = true;
+  $("detail-list").replaceChildren();
+  $("detail-title").textContent = "";
+  $("qr").innerHTML = "";
+  $("session").hidden = true;
+  $("modes").hidden = true;
 }
 
 async function endLink() {
@@ -1388,6 +1602,19 @@ function lockAndShow(reason) {
   void endLink();
   $("locked-text").textContent = `${reason} The key was removed from this page.`;
   show("locked");
+}
+
+// ---------- theme: the dashboard's choice, shared through this browser's storage ----------
+
+function savedTheme() {
+  try { return localStorage.getItem("heaven.theme") || "system"; } catch { return "system"; }
+}
+
+function setTheme(choice) {
+  if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("heaven.theme", choice); } catch { /* applied, not saved */ }
+  for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === choice));
 }
 
 // ---------- start ----------
@@ -1409,8 +1636,20 @@ async function start() {
     const b = e.target.closest("[data-tab]");
     if (!b) return;
     state.tab = b.dataset.tab;
+    state.selected = null;
     render();
   });
+  $("table").addEventListener("click", (e) => {
+    const tr = e.target.closest("tbody tr[data-key]");
+    if (!tr) return;
+    state.selected = state.selected === tr.dataset.key ? null : tr.dataset.key;
+    for (const row of $("table").querySelectorAll("tr.selected")) row.classList.remove("selected");
+    if (state.selected) tr.classList.add("selected");
+    renderDetail();
+    if (state.selected && innerWidth < 860) $("detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  $("copy-json").addEventListener("click", () => void copyJson());
+  $("export-browse").addEventListener("click", () => exportBrowse());
   $("modes").addEventListener("click", (e) => {
     const b = e.target.closest("[data-mode]");
     if (b) setMode(b.dataset.mode);
@@ -1422,17 +1661,32 @@ async function start() {
       runQueryNow();
     }
   });
+  $("query").addEventListener("input", () => syncEditor());
+  $("query").addEventListener("scroll", () => { $("query-hl").scrollLeft = $("query").scrollLeft; });
   $("examples").addEventListener("click", (e) => {
     const b = e.target.closest("[data-query]");
     if (!b) return;
     $("query").value = b.dataset.query;
+    syncEditor();
     runQueryNow();
   });
+  $("query-table").addEventListener("click", (e) => {
+    if (!e.target.closest("#show-more") || !state.result) return;
+    state.result.shown += QUERY_PAGE;
+    renderResult();
+  });
+  if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) $("kbd-mod").textContent = "⌘";
+  syncEditor();
   $("export-csv").addEventListener("click", () => exportCsv());
   $("search").addEventListener("input", (e) => {
     state.search = e.target.value;
     render();
   });
+  setTheme(savedTheme());
+  for (const b of document.querySelectorAll("[data-theme-choice]")) {
+    // Picking the theme that's on goes back to following the system.
+    b.addEventListener("click", () => setTheme(b.getAttribute("aria-pressed") === "true" ? "system" : b.dataset.themeChoice));
+  }
 
   if (!state.appId || !/^[0-9a-f-]{36}$/.test(state.appId)) return problem("Open this page from an app's page in the dashboard.");
   if (!window.isSecureContext || !crypto.subtle) return problem("This page needs a secure connection (HTTPS) for its encryption.");
@@ -1446,6 +1700,8 @@ async function start() {
   }
   document.title = `${state.app.name} · Encrypted data · Heaven`;
   $("app-name").textContent = state.app.name;
+  $("back-name").textContent = state.app.name;
+  $("back-to-app").href = `/#apps/${state.appId}`;
   await startLink();
 }
 

@@ -11,9 +11,9 @@ An app can encrypt each record on the device before saving it with [App Data](ap
 2. The page shows a QR code with a link code and the browser's public key, plus a six-digit **check number**.
 3. In your app, choose **Link a browser** and scan the code. The app shows who is asking and the same check number. If the numbers match, approve.
 4. The app encrypts its data key for that browser's public key and sends the sealed key to Heaven, which passes it to the browser. Only that browser can open it.
-5. The browser opens the key, reads that app user's records through a read-only grant, and decrypts them in the page, where you can browse them or [query them](#query-the-data) like MongoDB.
+5. The browser opens the key, reads that app user's records through a read-only grant, and decrypts them in the page, where you can browse them or [query them](#query-the-data) like MongoDB. **Browse** groups the records by a field such as `kind` (or by collection), hides columns that are empty, and opens a record's fields when you click its row, with **Copy JSON**.
 
-Access ends when the time the phone chose is up (15 minutes by default), after 15 minutes without activity in the page, when you click **Lock**, close the tab or log out, or when the phone revokes it. Nothing is stored in the browser.
+Access ends when the time the phone chose is up (15 minutes by default), after 15 minutes without activity in the page, when you click **Lock now**, close the tab or log out, or when the phone revokes it. Nothing is stored in the browser.
 
 ## Who can view
 
@@ -56,7 +56,7 @@ Each document is the record's decrypted JSON plus `_id` (the document id), `_col
 
 - **Dates:** `ISODate(...)` also compares with times stored as numbers (seconds or milliseconds since 1970) and as ISO text, so `{ "data.date": { $gte: ISODate("2026-01-01") } }` works whichever way the app saves dates.
 - **Read-only:** commands that change data, `$lookup` and JavaScript (`$where`, `$function`) aren't available.
-- **Export CSV** saves the last result, all of its rows, as a file. That file holds the **decrypted** data, so keep it somewhere safe.
+- **Export CSV** saves the last result, all of its rows, as a file (in Browse, the records shown). That file holds the **decrypted** data, so keep it somewhere safe.
 
 ## Store records the viewer can read
 

@@ -15,6 +15,16 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.18.0 · Vortex
+
+**New look, part 2: the encrypted data viewer.** The viewer has the new header: the app, a **Read-only** label, who
+unlocked it, a **Locks in** countdown with a bar, **Lock now** and a light/dark switch. The unlock screen shows the
+numbered steps, the check number, the typed code and how long the request is still valid. **Browse** lists the groups
+on the left with their counts, hides empty columns, gives headers readable names, shows colour swatches, and opens a
+record's fields in a panel with **Copy JSON**; **Export CSV** works there too. **Query** has an editor with line
+numbers and colours, named examples on the right, a results badge, and **Show more** for long results. The viewer
+loads its fonts from Heaven only.
+
 ## v0.17.0 · Updraft
 
 **New look, part 1: colours, fonts and the sidebar.** The dashboard and the docs use the new Heaven colour codes in
