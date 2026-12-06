@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Encrypted data · Heaven</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="viewer.css" integrity="sha384-jAqMOLJ9Hvn35BRL4UeLeEYTJdvFx96IKYrMLruE05oEevEFWw5dGM+7hAgyrnx1" />
+  <script type="module" src="viewer.js" integrity="sha384-5HdOh9Ul6fuzFM+/csNcp0edi7/hEQhuLUviT/L+fL+8LuWKIeOJl0wQtT1rHIi8"></script>
+</head>
+<body>
+  <div id="viewer" class="viewer">
+    <header class="v-head">
+      <a href="/" class="v-brand"><img src="/logo.svg" alt="" width="28" height="28" /><span>Heaven</span></a>
+      <div class="v-title">
+        <h1>Encrypted data <span class="v-app" id="app-name"></span></h1>
+        <p>Read-only. Decrypted in this page; Heaven's server never sees the key.</p>
+      </div>
+    </header>
+
+    <main>
+      <section id="v-loading" class="v-card v-center">
+        <p class="muted" id="loading-text">Loading…</p>
+      </section>
+
+      <section id="v-signed-out" class="v-card v-center" hidden>
+        <h2>Log in first</h2>
+        <p class="muted">Log in to the Heaven dashboard, then open this app's encrypted data from its page.</p>
+        <a class="button primary" href="/">Go to the dashboard</a>
+      </section>
+
+      <section id="v-problem" class="v-card v-center" hidden>
+        <h2>Can't open this</h2>
+        <p class="muted" id="problem-text"></p>
+        <a class="button" href="/">Back to the dashboard</a>
+      </section>
+
+      <section id="v-link" class="v-card v-link" hidden>
+        <div class="v-qr" id="qr" aria-label="QR code to scan with the app"></div>
+        <div class="v-steps">
+          <h2>Link with your phone</h2>
+          <ol>
+            <li>Open the app on your phone and choose <b>Link a browser</b>.</li>
+            <li>Scan this code.</li>
+            <li>Check that the phone shows the same number, then approve.</li>
+          </ol>
+          <div class="v-check"><span class="muted small">Check number</span><strong id="check-code"></strong></div>
+          <p class="muted small">Code <code id="link-id"></code></p>
+          <p id="link-waiting" class="muted small">Waiting for the phone… <span id="link-countdown"></span></p>
+          <div id="link-expired" hidden>
+            <p id="link-expired-text" class="v-warn"></p>
+            <button type="button" class="button primary" id="new-code">New code</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="v-data" hidden>
+        <div class="v-bar">
+          <span class="v-badge" id="grant-by"></span>
+          <span class="muted small">Locks in <b id="grant-countdown"></b></span>
+          <span class="v-spacer"></span>
+          <input id="search" type="search" placeholder="Search" aria-label="Search the records" autocomplete="off" />
+          <button type="button" class="button" id="lock-now">Lock</button>
+        </div>
+        <div class="v-tabs" id="tabs" role="tablist"></div>
+        <p class="muted small" id="summary"></p>
+        <div class="v-table" id="table"></div>
+        <p class="muted small" id="table-note"></p>
+      </section>
+
+      <section id="v-locked" class="v-card v-center" hidden>
+        <h2>Locked</h2>
+        <p class="muted" id="locked-text"></p>
+        <button type="button" class="button primary" id="relink">Link again</button>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

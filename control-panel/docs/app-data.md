@@ -417,6 +417,8 @@ db.documents.find({ collection: "expenses", deleted: false }).limit(20)
 
 Change documents through the API rather than by editing them in the database, so that sizes, usage and sync stay right.
 
+If your app encrypts its records on the device, these views show only locked blobs. To read them, link the browser with your phone: see [Encrypted app data](encrypted-data.md).
+
 ## Apps just for you
 
 If only you use the app, open it once on each of your devices and then turn off **Allow new users** on the app's page. New installs then get `403` from `register`, so nobody else can use your server's storage even if they find the App ID. Your devices keep working. Turn it back on to add a device.

@@ -12,6 +12,7 @@ import { registerAuthRoutes } from "./auth-routes.js";
 import { registerDocsRoutes } from "./docs.js";
 import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
+import { registerLinkRoutes, startLinkSweeper } from "./link-routes.js";
 import { meta, migrate } from "./meta.js";
 import { releaseLabel } from "./release.js";
 import { loadHealth, startMonitor } from "./monitor.js";
@@ -19,6 +20,11 @@ import { registerRoutes } from "./routes.js";
 import { registerStorageRoutes } from "./storage-routes.js";
 import { startSystemMonitor } from "./system.js";
 import { registerTeamRoutes } from "./team-routes.js";
+
+const VIEWER_CSP = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "connect-src 'self'",
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join("; ");
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? "info" },
@@ -38,6 +44,11 @@ app.addHook("onSend", async (req, reply) => {
   if (!req.url.startsWith("/storage/")) reply.header("X-Frame-Options", "DENY");
   reply.header("X-Content-Type-Options", "nosniff");
   reply.header("Referrer-Policy", "no-referrer");
+  // The encrypted data viewer holds a data key in memory: only its own files may run there.
+  if (req.url.startsWith("/viewer/")) {
+    reply.header("Content-Security-Policy", VIEWER_CSP);
+    reply.header("Cache-Control", "no-store");
+  }
 });
 
 await app.register(cookie);
@@ -49,6 +60,7 @@ await registerRoutes(app);
 await registerStorageRoutes(app);
 await registerTeamRoutes(app);
 await registerAppRoutes(app);
+await registerLinkRoutes(app);
 await registerDocsRoutes(app);
 
 // Postgres may still be starting when the container comes up.
@@ -74,12 +86,14 @@ for (let attempt = 1; ; attempt++) {
 await loadHealth();
 const stopMonitor = startMonitor(app.log);
 const stopSystemMonitor = startSystemMonitor(app.log);
+const stopLinkSweeper = startLinkSweeper(app.log);
 await app.listen({ host: "0.0.0.0", port: config.port });
 await record({ kind: "server.started", message: `Heaven ${releaseLabel} started` });
 
 const shutdown = async () => {
   stopMonitor();
   stopSystemMonitor();
+  stopLinkSweeper();
   await app.close();
   await closeAppClients();
   await closeEngines();

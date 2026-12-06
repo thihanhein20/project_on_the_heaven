@@ -17,7 +17,7 @@ import { checkDatabase, forgetHealth } from "./monitor.js";
 /** An app's data lives in the MongoDB database app_<name>. */
 const databaseName = (app: string) => `app_${app}`;
 
-const canApp = (p: Principal, perm: Permission, app: AppRecord) => can(p, perm) && (p.scopeAll || p.databases.has(app.databaseId));
+export const canApp = (p: Principal, perm: Permission, app: AppRecord) => can(p, perm) && (p.scopeAll || p.databases.has(app.databaseId));
 
 function appView(app: AppRecord, baseUrl: string, stats?: { users: number; bytes: number; documents: number; requests: number; activeDay: number }) {
   return {
@@ -32,7 +32,7 @@ const userView = (u: AppUser) => ({
   id: u.id, label: u.label, blocked: u.blocked, bytes: u.bytes, documents: u.documents, requests: u.requests, createdAt: u.createdAt, lastSeenAt: u.lastSeenAt,
 });
 
-const baseUrlOf = (req: FastifyRequest) => `${req.protocol}://${req.host}`;
+export const baseUrlOf = (req: FastifyRequest) => `${req.protocol}://${req.host}`;
 
 // ======================= public data API: /data/v1/<app>/... =======================
 
@@ -50,7 +50,7 @@ declare module "fastify" {
   }
 }
 
-const CORS = {
+export const CORS = {
   "Access-Control-Allow-Origin": "*", // no cookies are used here: the secret key is the only credential
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
@@ -76,7 +76,7 @@ async function loadPublicApp(req: FastifyRequest, reply: FastifyReply): Promise<
 }
 
 /** preHandler for everything except register: "Authorization: Bearer <secret>" of a user of this app. */
-async function requireAppUser(req: FastifyRequest, reply: FastifyReply) {
+export async function requireAppUser(req: FastifyRequest, reply: FastifyReply) {
   const app = await loadPublicApp(req, reply);
   if (!app) return;
   if (keyThrottle.blocked(req.ip)) return err(reply, 429, "Too many wrong keys, try again in 15 minutes");
