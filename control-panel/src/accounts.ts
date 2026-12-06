@@ -23,7 +23,7 @@ export const PERMISSIONS = {
   "apps.view": "See apps, their users and usage",
   "apps.unlock": "Ask an app user's phone to unlock their encrypted data, to view it read-only for a few minutes",
   "apps.manage": "Create and delete apps, change their limits, block or delete their users",
-  "server.view": "See the Server page (disk, memory, sizes, backups)",
+  "server.view": "See the Server page (CPU, disk, memory, sizes, backups)",
   "activity.view": "See the Activity history",
   "users.manage": "Manage accounts and roles",
 } as const;
