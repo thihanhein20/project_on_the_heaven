@@ -12,6 +12,7 @@ import {
   readTicket, recordLoginFailure, requireAuth, SESSION_COOKIE, setSessionCookie,
 } from "./auth.js";
 import { DUMMY_PASSWORD_HASH, sha256, verifyPassword } from "./crypto.js";
+import { endLinksOfSession } from "./link-routes.js";
 import { meta } from "./meta.js";
 import { newRecoveryCodes, newTotpSecret, normalizeRecoveryCode, otpauthUri, verifyTotp } from "./totp.js";
 
@@ -100,7 +101,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     const message = idle ? `Logged out after ${(await getSettings()).idleMinutes} minutes without activity` : "Logged out";
     if (p) await record({ kind: idle ? "auth.idle_logout" : "auth.logout", message, ip: req.ip, actor: { id: p.userId, label: p.email } });
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await deleteSession(token);
+    if (token) {
+      await endLinksOfSession(sha256(token), idle ? "logged out after inactivity" : "logged out");
+      await deleteSession(token);
+    }
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
     return { ok: true };
   });

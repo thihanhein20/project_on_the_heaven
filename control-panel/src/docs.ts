@@ -38,7 +38,7 @@ export const NAV: { section: string; pages: string[] }[] = [
   { section: "Get started", pages: ["overview", "quickstart", "for-ai-agents"] },
   { section: "Databases", pages: ["databases", "postgresql", "mongodb", "redis"] },
   { section: "File storage", pages: ["storage", "storage-api"] },
-  { section: "Apps", pages: ["app-data"] },
+  { section: "Apps", pages: ["app-data", "encrypted-data"] },
   { section: "Reference", pages: ["management-api", "monitoring-api", "errors-and-limits"] },
 ];
 

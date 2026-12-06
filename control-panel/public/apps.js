@@ -98,6 +98,8 @@ async function loadApp(id, withForm) {
   const browse = $("ap-browse");
   browse.href = `#databases/${app.databaseId}/tables`;
   browse.hidden = !can("databases.query");
+  // Opens the viewer, which links with the app user's phone and decrypts in the browser.
+  $("ap-unlock").href = `/viewer/?app=${app.id}`;
 
   const s = app.stats;
   const tiles = [

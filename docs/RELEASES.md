@@ -15,6 +15,20 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.15.0 · Stratus
+
+**View encrypted app data with your phone's approval.** Apps can encrypt their records on the device, so Heaven
+stores only locked blobs. A new **View encrypted data** button on an app's page opens a viewer that links with the
+phone, like WhatsApp Web: the page shows a QR code and a check number, the phone approves with Face ID, and sends
+its data key sealed for that browser only (P-256 ECDH, HKDF-SHA256, AES-256-GCM). The browser decrypts the records in
+the page and shows them grouped and searchable, read-only. Heaven only passes the sealed key along and never sees a key.
+
+Access is for one app user at a time, read-only, for 1 to 60 minutes chosen by the phone, and ends on Lock, closing the
+tab, logging out, 15 minutes without activity, or when the phone revokes it. Links live in memory only. A new
+permission, **Apps → Unlock encrypted data**, decides who may ask; the phone still decides every time, super admins
+included. The viewer page has a strict content security policy and pins its own script. Every request, approval,
+refusal, revocation and expiry is in the Activity history, never with a key. New docs page: **Encrypted app data**.
+
 ## v0.14.2 · Rainbow
 
 **Log out after inactivity** is now enforced by the server, not only by an open dashboard tab. Before, closing the tab

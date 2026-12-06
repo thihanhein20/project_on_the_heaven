@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
+import { encryptRecord, sealForBrowser } from "../link-phone.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:8080";
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -16,6 +17,7 @@ const DB = `e2e_pg_${RUN}`;
 const BUCKET = `e2e-files-${RUN}`;
 const REDIS = `e2e_cache_${RUN}`;
 const APP = `e2e_app_${RUN}`;
+const LINK_APP = `e2e_link_${RUN}`;
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@heaven.local";
 const ROLE = `E2E role ${RUN}`;
 const MEMBER = `member-${RUN}@example.com`;
@@ -322,6 +324,63 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.click("#ap-delete-form button");
     await page.locator(".toast", { hasText: `Deleted app ${APP}` }).waitFor();
     await page.locator("#apps-home").waitFor();
+  });
+
+  step("encrypted data: link the viewer with a phone, read the decrypted records, lock", async () => {
+    const auth = { Authorization: `Bearer ${PASSWORD}`, "Content-Type": "application/json" };
+    const created = await (await fetch(`${BASE}/api/apps`, { method: "POST", headers: auth, body: JSON.stringify({ name: LINK_APP }) })).json();
+    try {
+      // The phone app saves records it encrypted itself.
+      const api = `${BASE}/data/v1/${LINK_APP}`;
+      const { secret } = await (await fetch(`${api}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "E2E phone" }) })).json();
+      const phone = { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" };
+      const rawKey = crypto.getRandomValues(new Uint8Array(32));
+      const rows = [["m1", { k: "moneyEntry", f: { amount: 12.5, note: "lunch", date: 1764892800 } }], ["m2", { k: "moneyEntry", f: { amount: 40, note: "fuel", date: 1764979200 } }], ["j1", { k: "job", f: { name: "Cafe" } }]] as const;
+      for (const [id, value] of rows) {
+        const put = await fetch(`${api}/collections/records/${id}`, { method: "PUT", headers: phone, body: JSON.stringify(await encryptRecord(rawKey, "e2e-v1:", id, { ...value, id })) });
+        assert.equal(put.status, 200);
+      }
+
+      await page.goto(`${BASE}/#apps/${created.id}`);
+      await page.locator("#ap-name", { hasText: LINK_APP }).waitFor();
+      const href = await page.getAttribute("#ap-unlock", "href");
+      assert.equal(href, `/viewer/?app=${created.id}`);
+      const res = await page.goto(`${BASE}${href}`);
+      assert.match(res!.headers()["content-security-policy"] ?? "", /script-src 'self'/);
+      await page.locator("#v-link:not([hidden]) #qr svg").waitFor();
+      const linkId = (await page.textContent("#link-id"))!;
+      const shownCode = (await page.textContent("#check-code"))!.replace(/\s/g, "");
+
+      // The phone scans the code, checks the number and approves.
+      const request = await (await fetch(`${api}/links/${linkId}`, { headers: phone })).json();
+      assert.equal(request.checkCode, shownCode);
+      const sealed = await sealForBrowser({ browserPublicKey: request.publicKey, linkId: request.linkId, app: LINK_APP, scope: "read", rawKey, aadPrefix: "e2e-v1:" });
+      const ok = await fetch(`${api}/links/${request.linkId}/approve`, { method: "POST", headers: phone, body: JSON.stringify({ ...sealed, expiresIn: 300 }) });
+      assert.equal(ok.status, 200);
+
+      await page.locator("#v-data:not([hidden]) table").waitFor();
+      await page.locator("#grant-by", { hasText: "E2E phone" }).waitFor();
+      await page.click('#tabs [data-tab="moneyEntry"]');
+      await page.locator("tbody tr", { hasText: "lunch" }).waitFor();
+      assert.equal(await page.locator("tbody tr").count(), 2);
+      await page.fill("#search", "fuel");
+      await page.locator("tbody tr").first().filter({ hasText: "fuel" }).waitFor();
+      assert.equal(await page.locator("tbody tr").count(), 1);
+      await page.click("#lock-now");
+      await page.locator("#v-locked:not([hidden])").waitFor();
+      assert.equal(await page.innerHTML("#table"), "");
+      // Locking ended the grant on the server too.
+      for (let i = 0; i < 20; i++) {
+        const listed = await (await fetch(`${api}/links`, { headers: phone })).json();
+        if (!listed.links.length) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert.equal((await (await fetch(`${api}/links`, { headers: phone })).json()).links.length, 0);
+    } finally {
+      await fetch(`${BASE}/api/apps/${created.id}`, { method: "DELETE", headers: auth, body: JSON.stringify({ confirm: LINK_APP }) });
+      await page.goto(`${BASE}/`);
+      await page.locator("#me-name").waitFor();
+    }
   });
 
   step("logs out after 15 minutes without activity, with a warning first", async () => {

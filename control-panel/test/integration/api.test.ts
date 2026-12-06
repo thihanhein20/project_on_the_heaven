@@ -11,6 +11,8 @@ import { MongoClient } from "mongodb";
 import pg from "pg";
 import { createClient } from "redis";
 import { currentStep, totpAt } from "../../src/totp.js";
+import { checkCode, newBrowserKey, openRecord, openSealedKey, toBase64Url } from "../../public/viewer/viewer.js";
+import { encryptRecord, parseLinkUri, sealForBrowser } from "../link-phone.js";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:8080";
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -1174,5 +1176,155 @@ describe("Monitoring API with a read-only account", () => {
     assert.deepEqual((await m("POST", "/api/logout")).body, { ok: true });
     assert.deepEqual((await m("GET", "/api/session")).body, { loggedIn: false });
     assert.equal((await m("GET", "/api/databases")).status, 401);
+  });
+});
+
+describe("Link with phone: viewing an app's encrypted data", () => {
+  const appName = `ci_link_${RUN}`;
+  const email = `viewer-${RUN}@example.com`;
+  const password = "viewer-own-password-123";
+  const aadPrefix = "ci-notes-v1:";
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  let appId = "", roleId = "", userId = "", phoneKey = "", otherPhoneKey = "", cookie = "";
+  const as = (c: string) => <T = any>(method: string, path: string, json?: unknown) => call<T>(method, path, { json, headers: { Cookie: c } });
+  const cookieOf = (r: { headers: Headers }) => (r.headers.get("set-cookie") ?? "").split(";")[0];
+  const phone = (key: string) => <T = any>(method: string, path: string, json?: unknown) =>
+    call<T>(method, `/data/v1/${appName}${path}`, { json, headers: { Authorization: `Bearer ${key}` } });
+
+  before(async () => {
+    const created = await admin("POST", "/api/apps", { name: appName });
+    assert.equal(created.status, 201, created.text);
+    appId = created.body.id;
+    // The phone app: registers, then saves records it encrypted itself.
+    phoneKey = (await call("POST", `/data/v1/${appName}/register`, { json: { label: "CI phone" } })).body.secret;
+    otherPhoneKey = (await call("POST", `/data/v1/${appName}/register`, { json: { label: "Someone else" } })).body.secret;
+    for (const [id, value] of [["n1", { k: "note", f: { text: "first" } }], ["n2", { k: "note", f: { text: "second" } }], ["t1", { k: "todo", f: { done: false } }]] as const) {
+      const put = await phone(phoneKey)("PUT", `/collections/records/${id}`, await encryptRecord(rawKey, aadPrefix, id, { ...value, id }));
+      assert.equal(put.status, 200, put.text);
+    }
+    await phone(phoneKey)("DELETE", "/collections/records/t1");
+    await phone(otherPhoneKey)("PUT", "/collections/records/x1", await encryptRecord(rawKey, aadPrefix, "x1", { k: "note", f: { text: "not yours" } }));
+
+    // An account that may only view and unlock this one app.
+    const role = await admin("POST", "/api/roles", { name: `CI viewer ${RUN}`, permissions: ["apps.unlock"], scopeAll: false, databases: [created.body.databaseId] });
+    assert.equal(role.status, 201, role.text);
+    assert.deepEqual([...role.body.permissions].sort(), ["apps.unlock", "apps.view"]); // unlocking needs seeing the app
+    roleId = role.body.id;
+    const user = await admin("POST", "/api/users", { email, name: "CI Viewer", roleId });
+    userId = user.body.user.id;
+    const first = await call("POST", "/api/login", { json: { email, password: user.body.temporaryPassword } });
+    assert.equal((await as(cookieOf(first))("POST", "/api/me/password", { current: user.body.temporaryPassword, next: password })).status, 200);
+    cookie = cookieOf(await call("POST", "/api/login", { json: { email, password } }));
+  });
+  after(async () => {
+    if (userId) await admin("DELETE", `/api/users/${userId}`);
+    if (roleId) await admin("DELETE", `/api/roles/${roleId}`);
+    if (appId) await admin("DELETE", `/api/apps/${appId}`, { confirm: appName });
+  });
+
+  test("the browser asks, the phone approves, the browser decrypts; then the phone revokes it", async () => {
+    const v = as(cookie);
+    const browser = await newBrowserKey();
+    const asked = await v("POST", `/api/apps/${appId}/links`, { publicKey: toBase64Url(browser.publicRaw) });
+    assert.equal(asked.status, 201, asked.text);
+    const { linkId } = asked.body;
+    assert.match(linkId, /^[0-9A-HJKMNP-TV-Z]{10}$/);
+    assert.equal(asked.body.display, `${linkId.slice(0, 5)}-${linkId.slice(5)}`);
+    assert.match(asked.body.qr, /^<svg/);
+    assert.equal(asked.body.checkCode, await checkCode(browser.publicRaw));
+    const qr = parseLinkUri(asked.body.uri);
+    assert.deepEqual([qr.app, qr.link, qr.scope, qr.key], [appName, linkId, "read", toBase64Url(browser.publicRaw)]);
+    assert.equal((await v("GET", `/api/apps/${appId}/links/${linkId}`)).body.status, "waiting");
+    assert.equal((await v("GET", `/api/apps/${appId}/links/${linkId}/documents`)).status, 403); // not approved yet
+
+    // The phone looks the request up (by the QR code, or typed by hand) and sees who asks.
+    const seen = await phone(phoneKey)("GET", `/links/${linkId.slice(0, 5).toLowerCase()}-${linkId.slice(5)}`);
+    assert.equal(seen.status, 200, seen.text);
+    assert.equal(seen.body.publicKey, qr.key);
+    assert.equal(seen.body.checkCode, asked.body.checkCode);
+    assert.equal(seen.body.requestedBy.email, email);
+    assert.equal((await phone(phoneKey)("GET", "/links/ZZZZZZZZZZ")).status, 404);
+
+    const sealed = await sealForBrowser({ browserPublicKey: qr.key, linkId, app: appName, scope: "read", rawKey, aadPrefix });
+    assert.equal((await phone(phoneKey)("POST", `/links/${linkId}/approve`, { ...sealed, scope: "write" })).status, 400); // read-only
+    assert.equal((await phone(phoneKey)("POST", `/links/${linkId}/approve`, { ...sealed, expiresIn: 7200 })).status, 400); // at most an hour
+    const ok = await phone(phoneKey)("POST", `/links/${linkId}/approve`, { ...sealed, expiresIn: 600 });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal((await phone(phoneKey)("POST", `/links/${linkId}/approve`, sealed)).status, 409); // used once
+    assert.equal((await phone(otherPhoneKey)("POST", `/links/${linkId}/deny`)).status, 409);
+
+    // The browser gets the sealed key, opens it, and reads only the approving user's records.
+    const status = await v("GET", `/api/apps/${appId}/links/${linkId}`);
+    assert.equal(status.body.status, "approved");
+    assert.equal(status.body.grant.appUser.label, "CI phone");
+    const opened = await openSealedKey({ privateKey: browser.privateKey, linkId, app: appName, scope: "read", ...status.body.grant });
+    const docs = await v("GET", `/api/apps/${appId}/links/${linkId}/documents`);
+    assert.equal(docs.status, 200, docs.text);
+    const live = docs.body.changes.filter((d: any) => !d.deleted);
+    assert.deepEqual(live.map((d: any) => d.id).sort(), ["n1", "n2"]);
+    assert.deepEqual(await openRecord(opened.dataKey, opened.aadPrefix, "n2", live.find((d: any) => d.id === "n2").data), { k: "note", f: { text: "second" }, id: "n2" });
+
+    // Only the browser session that asked can use the link.
+    const sameAccountElsewhere = cookieOf(await call("POST", "/api/login", { json: { email, password } }));
+    assert.equal((await as(sameAccountElsewhere)("GET", `/api/apps/${appId}/links/${linkId}/documents`)).status, 404);
+    assert.equal((await admin("GET", `/api/apps/${appId}/links/${linkId}`)).status, 400); // the server key can't link a phone
+
+    // The phone lists and revokes it; reading stops at once.
+    const listed = await phone(phoneKey)("GET", "/links");
+    assert.deepEqual(listed.body.links.map((l: any) => l.linkId), [linkId]);
+    assert.ok(listed.body.links[0].lastReadAt);
+    assert.equal((await phone(otherPhoneKey)("GET", "/links")).body.links.length, 0);
+    assert.equal((await phone(otherPhoneKey)("DELETE", `/links/${linkId}`)).status, 404); // not theirs
+    assert.equal((await phone(phoneKey)("DELETE", `/links/${linkId}`)).status, 200);
+    assert.equal((await v("GET", `/api/apps/${appId}/links/${linkId}/documents`)).status, 403);
+    const after = await v("GET", `/api/apps/${appId}/links/${linkId}`);
+    assert.equal(after.body.status, "revoked");
+    assert.equal(after.body.grant.sealedKey, undefined); // forgotten
+
+    // The Activity history has the whole story, and never a key.
+    const items: any[] = (await admin("GET", "/api/activity?limit=50")).body.items.filter((i: any) => i.target === appName);
+    for (const kind of ["app.link_requested", "app.link_approved", "app.link_revoked"]) assert.ok(items.some((i) => i.kind === kind), kind);
+    const all = JSON.stringify(items);
+    assert.ok(!all.includes(sealed.sealedKey) && !all.includes(sealed.ephemeralPublicKey) && !all.includes(qr.key));
+  });
+
+  test("declined requests, logging out, and who may ask", async () => {
+    const v = as(cookie);
+    const browser = await newBrowserKey();
+    const publicKey = toBase64Url(browser.publicRaw);
+    const first = (await v("POST", `/api/apps/${appId}/links`, { publicKey })).body.linkId;
+    assert.equal((await phone(phoneKey)("POST", `/links/${first}/deny`)).status, 200);
+    assert.equal((await v("GET", `/api/apps/${appId}/links/${first}`)).body.status, "denied");
+    assert.equal((await v("POST", `/api/apps/${appId}/links`, { publicKey: "AAAA" })).status, 400);
+
+    // The JavaScript example from the docs approves, and the browser can open what it sealed.
+    const linkId = (await v("POST", `/api/apps/${appId}/links`, { publicKey })).body.linkId;
+    const md = readFileSync(new URL("../../docs/encrypted-data.md", import.meta.url), "utf8");
+    const example = md.match(/```js tab="JavaScript"\n([\s\S]*?)```/)![1];
+    const { approveLink } = await import(`data:text/javascript,${encodeURIComponent(`${example}\nexport { approveLink };`)}`);
+    const approved = await approveLink({ heaven: BASE, app: appName, appKey: phoneKey, linkId, browserPublicKey: publicKey, dataKey: rawKey, aadPrefix, minutes: 5 });
+    assert.equal(approved.scope, "read");
+    const grant = (await v("GET", `/api/apps/${appId}/links/${linkId}`)).body.grant;
+    assert.ok(Math.abs(new Date(grant.expiresAt).getTime() - Date.now() - 5 * 60_000) < 10_000);
+    const opened = await openSealedKey({ privateKey: browser.privateKey, linkId, app: appName, scope: "read", ...grant });
+    const n1 = (await v("GET", `/api/apps/${appId}/links/${linkId}/documents`)).body.changes.find((d: any) => d.id === "n1");
+    assert.deepEqual(await openRecord(opened.dataKey, opened.aadPrefix, "n1", n1.data), { k: "note", f: { text: "first" }, id: "n1" });
+
+    // Logging out ends an approved link.
+    assert.equal((await v("POST", "/api/logout")).status, 200);
+    cookie = cookieOf(await call("POST", "/api/login", { json: { email, password } }));
+    const gone = await phone(phoneKey)("GET", `/links/${linkId}`);
+    assert.equal(gone.body.status, "ended");
+    assert.equal((await phone(phoneKey)("GET", "/links")).body.links.length, 0);
+
+    // An account without "Unlock encrypted data" can't ask.
+    const role = await admin("POST", "/api/roles", { name: `CI app viewer ${RUN}`, permissions: ["apps.view"], scopeAll: true });
+    const other = await admin("POST", "/api/users", { email: `appview-${RUN}@example.com`, name: "CI App Viewer", roleId: role.body.id });
+    const temp = other.body.temporaryPassword;
+    const c = as(cookieOf(await call("POST", "/api/login", { json: { email: `appview-${RUN}@example.com`, password: temp } })));
+    await c("POST", "/api/me/password", { current: temp, next: "appview-own-password-123" });
+    assert.equal((await c("POST", `/api/apps/${appId}/links`, { publicKey })).status, 403);
+    await admin("DELETE", `/api/users/${other.body.user.id}`);
+    await admin("DELETE", `/api/roles/${role.body.id}`);
   });
 });
