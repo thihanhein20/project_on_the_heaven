@@ -6,8 +6,8 @@
   <meta name="referrer" content="no-referrer" />
   <title>Encrypted data · Heaven</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="viewer.css" integrity="sha384-jAqMOLJ9Hvn35BRL4UeLeEYTJdvFx96IKYrMLruE05oEevEFWw5dGM+7hAgyrnx1" />
-  <script type="module" src="viewer.js" integrity="sha384-5HdOh9Ul6fuzFM+/csNcp0edi7/hEQhuLUviT/L+fL+8LuWKIeOJl0wQtT1rHIi8"></script>
+  <link rel="stylesheet" href="viewer.css" integrity="sha384-bFEAfno2YO1/F1l274iQmrlqlmXDwrXxUbKQCvsY90wAvgfOhL6vugtB+62wjkAb" />
+  <script type="module" src="viewer.js" integrity="sha384-dOJbieB2Riu87cO0e1oDo3XQLkc4nsVxCpWtuJxVElXvoWzueVZXZsjZJCdGnfBI"></script>
 </head>
 <body>
   <div id="viewer" class="viewer">
@@ -59,14 +59,35 @@
         <div class="v-bar">
           <span class="v-badge" id="grant-by"></span>
           <span class="muted small">Locks in <b id="grant-countdown"></b></span>
+          <div class="v-modes" id="modes" role="tablist" aria-label="View">
+            <button type="button" role="tab" class="active" data-mode="browse" aria-selected="true">Browse</button>
+            <button type="button" role="tab" data-mode="query" aria-selected="false">Query</button>
+          </div>
           <span class="v-spacer"></span>
           <input id="search" type="search" placeholder="Search" aria-label="Search the records" autocomplete="off" />
           <button type="button" class="button" id="lock-now">Lock</button>
         </div>
-        <div class="v-tabs" id="tabs" role="tablist"></div>
-        <p class="muted small" id="summary"></p>
-        <div class="v-table" id="table"></div>
-        <p class="muted small" id="table-note"></p>
+        <div id="browse-pane">
+          <div class="v-tabs" id="tabs" role="tablist"></div>
+          <p class="muted small" id="summary"></p>
+          <div class="v-table" id="table"></div>
+          <p class="muted small" id="table-note"></p>
+        </div>
+        <div id="query-pane" hidden>
+          <textarea id="query" class="v-query" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Query"
+            placeholder='find({ kind: "expense", amount: { $gt: 50 } }).sort({ date: -1 })'></textarea>
+          <div class="v-qbar">
+            <button type="button" class="button primary" id="run-query">Run</button>
+            <span class="muted small">Ctrl or ⌘ + Enter. Runs in this page over the decrypted records.</span>
+            <span class="v-spacer"></span>
+            <button type="button" class="button" id="export-csv" disabled title="Saves the result, decrypted, to a file">Export CSV</button>
+          </div>
+          <div class="v-examples" id="examples" aria-label="Examples"></div>
+          <p class="v-warn" id="query-error" role="alert" hidden></p>
+          <p class="muted small" id="query-summary"></p>
+          <div class="v-table" id="query-table"></div>
+          <p class="muted small" id="query-note"></p>
+        </div>
       </section>
 
       <section id="v-locked" class="v-card v-center" hidden>

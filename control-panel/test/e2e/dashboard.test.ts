@@ -366,9 +366,31 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
       await page.fill("#search", "fuel");
       await page.locator("tbody tr").first().filter({ hasText: "fuel" }).waitFor();
       assert.equal(await page.locator("tbody tr").count(), 1);
+
+      // Query the decrypted records like MongoDB, in the page.
+      await page.click('#modes [data-mode="query"]');
+      await page.locator("#query-pane:not([hidden]) #examples .chip").first().waitFor();
+      await page.fill("#query", `aggregate([{ $match: { k: "moneyEntry" } }, { $group: { _id: null, total: { $sum: "$f.amount" }, n: { $sum: 1 } } }])`);
+      await page.press("#query", "Control+Enter");
+      await page.locator("#query-table tbody tr", { hasText: "52.5" }).waitFor();
+      assert.equal(await page.textContent("#query-summary").then((s) => s!.split(" · ")[0]), "1 result");
+      await page.fill("#query", `find({ "f.amount": { $gt: 20 } }, { "f.note": 1 })`);
+      await page.click("#run-query");
+      await page.locator("#query-table tbody tr", { hasText: "fuel" }).waitFor();
+      assert.equal(await page.locator("#query-table tbody tr").count(), 1);
+      const download = page.waitForEvent("download");
+      await page.click("#export-csv");
+      const csv = readFileSync((await (await download).path())!, "utf8");
+      assert.equal(csv, "_id,f.note\r\nm2,fuel\r\n");
+      await page.fill("#query", `db.records.drop()`);
+      await page.click("#run-query");
+      await page.locator("#query-error:not([hidden])", { hasText: "Unknown command drop" }).waitFor();
+      assert.equal(await page.isDisabled("#export-csv"), true);
+
       await page.click("#lock-now");
       await page.locator("#v-locked:not([hidden])").waitFor();
       assert.equal(await page.innerHTML("#table"), "");
+      assert.equal(await page.innerHTML("#query-table"), "");
       // Locking ended the grant on the server too.
       for (let i = 0; i < 20; i++) {
         const listed = await (await fetch(`${api}/links`, { headers: phone })).json();
