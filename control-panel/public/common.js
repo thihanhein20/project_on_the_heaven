@@ -144,3 +144,26 @@ export function initDialogs() {
   // Clicking the dimmed backdrop closes modals too.
   document.querySelectorAll("dialog.modal").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
 }
+
+// ---------- stat tiles ----------
+
+/** A stat tile: an icon and a label, a big value, and a line under it. `badge` sits at the end of the label row. */
+export const statTile = ({ icon, label, value, sub = "", extra = "", badge = "" }) =>
+  `<div class="stat"><div class="label">${icon ? `<span class="chip-ic"><svg class="ic"><use href="#i-${icon}"/></svg></span>` : ""}<span>${label}</span>${badge}</div><div class="value">${value}</div>${extra}<div class="sub">${sub}</div></div>`;
+
+// ---------- "All systems normal" in the sidebar ----------
+
+const sysProblems = new Map(); // source → [{ level: "warn" | "critical", text }]
+
+/** Each source (server checks, database checks) reports its problems; the sidebar shows the worst. */
+export function setSystemStatus(source, problems) {
+  sysProblems.set(source, problems);
+  const all = [...sysProblems.values()].flat();
+  const pill = $("sys-pill");
+  if (!pill) return;
+  pill.hidden = false;
+  const worst = all.find((p) => p.level === "critical") ?? all[0];
+  pill.dataset.level = worst ? worst.level : "ok";
+  pill.textContent = !worst ? "All systems normal" : all.length > 1 ? `${all.length} problems need attention` : worst.text;
+  pill.title = all.map((p) => p.text).join("\n");
+}

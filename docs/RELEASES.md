@@ -15,6 +15,16 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.17.0 · Updraft
+
+**New look, part 1: colours, fonts and the sidebar.** The dashboard and the docs use the new Heaven colour codes in
+light and dark mode, with Inter for text and JetBrains Mono for code, names and IDs. Both fonts are served by Heaven
+itself, so pages still load nothing from other sites. The sidebar shows the server's address under the logo, an
+**All systems normal** light that turns yellow or red when a database stops responding or the disk or Redis memory
+fills up, how many apps you have, and one card for your account with **Log out**. Stat tiles have icons, and the
+Server tiles say **Normal**, **High** or **Nearly full**. The page layouts and the encrypted data viewer follow in
+the next releases.
+
 ## v0.16.0 · Thermal
 
 **Query encrypted app data like MongoDB.** After the phone approves, the encrypted data viewer has a **Query** tab

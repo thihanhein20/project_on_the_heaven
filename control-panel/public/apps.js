@@ -1,5 +1,10 @@
 // Apps tab: the App Data API's apps, their users and limits.
-import { $, api, applyPerms, can, copyWithFeedback, esc, fmtBytes, toast } from "./common.js";
+import { $, api, applyPerms, can, copyWithFeedback, esc, fmtBytes, statTile, toast } from "./common.js";
+
+/** The number next to Apps in the sidebar. */
+export function setAppsCount(n) {
+  $("apps-count").textContent = n ? String(n) : "";
+}
 
 let current = null; // GET /api/apps/:id of the open app
 
@@ -51,6 +56,7 @@ async function loadApps() {
     $("apps-error").textContent = err.message;
     return;
   }
+  setAppsCount(apps.length);
   $("apps-empty").hidden = apps.length > 0;
   $("app-list").hidden = apps.length === 0;
   $("app-list").innerHTML = apps.map((a) => `
@@ -103,12 +109,12 @@ async function loadApp(id, withForm) {
 
   const s = app.stats;
   const tiles = [
-    ["Users", s.users.toLocaleString(), `of ${app.limits.maxUsers.toLocaleString()} allowed`],
-    ["Active today", s.activeDay.toLocaleString(), "used the API in the last 24 hours"],
-    ["Documents", s.documents.toLocaleString(), "not counting deleted ones"],
-    ["Stored", fmtBytes(s.bytes), `up to ${fmtBytes(app.limits.maxBytesPerUser)} per user`],
+    ["users", "Users", s.users.toLocaleString(), `of ${app.limits.maxUsers.toLocaleString()} allowed`],
+    ["history", "Active today", s.activeDay.toLocaleString(), "Used the API in the last 24 hours"],
+    ["db", "Documents", s.documents.toLocaleString(), "Not counting deleted ones"],
+    ["archive", "Stored", fmtBytes(s.bytes), `Up to ${fmtBytes(app.limits.maxBytesPerUser)} per user`],
   ];
-  $("ap-stats").innerHTML = tiles.map(([l, v, sub]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`).join("");
+  $("ap-stats").innerHTML = tiles.map(([icon, label, value, sub]) => statTile({ icon, label, value, sub })).join("");
 
   // Don't overwrite what someone is typing on the 15-second refresh.
   if (withForm) {
