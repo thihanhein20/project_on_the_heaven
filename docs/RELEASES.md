@@ -15,6 +15,14 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.14.2 · Rainbow
+
+**Log out after inactivity** is now enforced by the server, not only by an open dashboard tab. Before, closing the tab
+and opening it again hours later kept you logged in (until the 12-hour limit), because a newly opened page reported no
+inactivity, and sessions from apps and the API were never logged out for inactivity. Now the server also checks the
+time of each session's last request, so a reopened tab, a laptop that slept, an app and a stolen cookie all end after
+the set time. An open tab whose automatic refresh keeps running still logs out as before.
+
 ## v0.14.1 · Quasar
 
 New docs page **Monitoring API**: how to read Heaven's status from your own tools with a read-only account instead of
