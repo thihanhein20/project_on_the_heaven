@@ -1,0 +1,12 @@
+name = "heaven-proofs"
+version = "0.1.0"
+defaultTargets = ["HeavenProofs", "cases"]
+
+# Plain Lean only (no Mathlib), so a check takes seconds and needs little memory.
+
+[[lean_lib]]
+name = "HeavenProofs"
+
+[[lean_exe]]
+name = "cases"
+root = "Cases"

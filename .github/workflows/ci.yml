@@ -70,6 +70,36 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
+  proofs:
+    name: Lean proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: proofs
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Lean (the version in proofs/lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: No unfinished proofs
+        run: |
+          if grep -rnwE "sorry|admit|native_decide" --include=*.lean --exclude-dir=.lake .; then
+            echo "::error::A proof is unfinished or skips the checker"; exit 1
+          fi
+
+      - name: Check the proofs
+        run: lake build
+
+      - name: Test cases match the proven models
+        run: |
+          lake exe cases > ../control-panel/test/unit/proven-cases.json
+          git diff --exit-code -- ../control-panel/test/unit/proven-cases.json \
+            || { echo "::error::Run 'lake exe cases > ../control-panel/test/unit/proven-cases.json' in proofs/ and commit it"; exit 1; }
+
   integration:
     name: Integration & browser tests
     needs: checks
