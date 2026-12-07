@@ -1,9 +1,9 @@
 // Server page (disk, memory, space used), Activity page and the warning banner.
-import { $, api, esc, fmtBytes, setSystemStatus, statTile, toast } from "./common.js";
+import { $, api, esc, fmtBytes, setSystemStatus, statTile, tileState, toast } from "./common.js";
 
 const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" })[e] ?? e;
 const LEVEL_CLASS = { ok: "", warn: "slow", critical: "down" };
-const levelBadge = (level) => `<span class="status ${LEVEL_CLASS[level] || "up"}">${{ ok: "Normal", warn: "High", critical: "Nearly full" }[level] ?? "Normal"}</span>`;
+const levelBadge = (level) => tileState(LEVEL_CLASS[level] || "up", { ok: "Normal", warn: "High", critical: "Critical" }[level] ?? "Normal");
 
 export function ago(date) {
   if (!date) return "never";
@@ -88,10 +88,14 @@ function drawCpu(points, hours) {
   const times = points.map((p) => new Date(p.t).getTime());
   const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
   const gapMs = Math.max(3 * (steps[Math.floor(steps.length / 2)] ?? 0), 3 * 60 * 1000);
+  const joinedAt = (i) => i > 0 && i < points.length && times[i] - times[i - 1] <= gapMs;
+  // A point with no neighbour (the first minute after a start) has no line to draw: show it as a dot.
+  const dots = points.filter((p, i) => !joinedAt(i) && !joinedAt(i + 1))
+    .map((p) => `<circle class="dot" cx="${x(p.t).toFixed(1)}" cy="${y(p.avgPct).toFixed(1)}" r="3"/>`).join("");
   let line = "", peak = "", area = "", segStart = null, lastX = null;
   points.forEach((p, i) => {
     const px = x(p.t).toFixed(1);
-    const joined = i > 0 && times[i] - times[i - 1] <= gapMs;
+    const joined = joinedAt(i);
     if (!joined && segStart !== null) { area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `; segStart = null; }
     const py = y(p.avgPct).toFixed(1);
     if (segStart === null) { line += `M${px},${py} `; peak += `M${px},${y(p.maxPct).toFixed(1)} `; area += `M${px},${y(0)} L${px},${py} `; segStart = px; }
@@ -105,7 +109,7 @@ function drawCpu(points, hours) {
       <stop offset="0" style="stop-color: var(--accent); stop-opacity: .22"/><stop offset="1" style="stop-color: var(--accent); stop-opacity: 0"/>
     </linearGradient></defs>
     ${grid}<line class="busy-line" x1="${L}" x2="${W - R}" y1="${y(90)}" y2="${y(90)}"/>
-    <path class="area" style="fill: url(#cpu-fill)" d="${area}"/><path class="peak" d="${peak}"/><path class="line" d="${line}"/>
+    <path class="area" style="fill: url(#cpu-fill)" d="${area}"/><path class="peak" d="${peak}"/><path class="line" d="${line}"/>${dots}
     <g class="xhair-layer" visibility="hidden"><line class="xhair" y1="${T}" y2="${H - B}"/><circle class="xhair-dot" r="4.5"/></g>
     <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>
     <div class="chart-tip" hidden></div>`;
@@ -161,7 +165,7 @@ function renderServer(sys) {
     const steal = c.steal5m >= 5 ? ` · ${Math.round(c.steal5m)}% steal` : "";
     const sub = `<span title="Average over the last 5 minutes. Load average (1, 5, 15 minutes): ${c.load.map((v) => v.toFixed(2)).join(", ")}${c.steal5m >= 5 ? ". Steal is CPU time the host gave to other machines." : ""}">${c.cores} core${c.cores === 1 ? "" : "s"}${c.pct != null ? ` · now ${Math.round(c.pct)}%` : ""}${steal}</span>`;
     tiles.push(tile("CPU", shown == null ? "–" : `${Math.round(shown)}<small>%</small>`, sub,
-      meter(shown ?? 0, c.level), "cpu", `<span class="status ${cls}" title="Average over the last 5 minutes">${word}</span>`));
+      meter(shown ?? 0, c.level), "cpu", tileState(cls, word, "Average over the last 5 minutes")));
   }
   if (sys.disk) {
     const d = sys.disk;
@@ -179,9 +183,9 @@ function renderServer(sys) {
       : tile("Redis memory", fmtBytes(r.usedBytes), "No limit set", "", "db"));
   }
   const b = sys.lastBackup;
-  tiles.push(tile("Last backup", b ? ago(b.at) : "–",
+  tiles.push(tile("Last backup", b ? ago(b.at).replace(/ ago$/, "<small>ago</small>") : "–",
     b ? esc(new Date(b.at).toLocaleString()) : "None reported yet. See scripts/backup.sh", "", "archive",
-    b ? `<span class="status ${{ info: "up", warn: "slow", error: "down" }[b.level]}">${{ info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]}</span>` : ""));
+    b ? tileState({ info: "up", warn: "slow", error: "down" }[b.level], { info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]) : ""));
   $("sv-stats").innerHTML = tiles.join("");
 
   const rows = [

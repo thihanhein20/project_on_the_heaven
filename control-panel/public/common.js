@@ -147,9 +147,16 @@ export function initDialogs() {
 
 // ---------- stat tiles ----------
 
+/**
+ * A tile's state: a colored dot and a word when all is well; a warning or error icon instead of the dot when
+ * something needs a look. `kind` is "up", "slow" or "down", as for the .status pills.
+ */
+export const tileState = (kind, word, title = "") =>
+  `<span class="state ${kind}"${title ? ` title="${esc(title)}"` : ""}>${kind === "up" ? `<i class="dot"></i>` : `<svg class="ic"><use href="#i-${kind === "down" ? "error" : "alert"}"/></svg>`}<span>${esc(word)}</span></span>`;
+
 /** A stat tile: an icon and a label, a big value, and a line under it. `badge` sits at the end of the label row. */
 export const statTile = ({ icon, label, value, sub = "", extra = "", badge = "" }) =>
-  `<div class="stat"><div class="label">${icon ? `<span class="chip-ic"><svg class="ic"><use href="#i-${icon}"/></svg></span>` : ""}<span>${label}</span>${badge}</div><div class="value">${value}</div>${extra}<div class="sub">${sub}</div></div>`;
+  `<div class="stat"><div class="label">${icon ? `<span class="chip-ic"><svg class="ic"><use href="#i-${icon}"/></svg></span>` : ""}<span class="label-text">${label}</span></div>${badge ? `<div class="badge-slot">${badge}</div>` : ""}<div class="value">${value}</div>${extra ? `<div class="extra">${extra}</div>` : ""}<div class="sub">${sub}</div></div>`;
 
 // ---------- "All systems normal" in the sidebar ----------
 
