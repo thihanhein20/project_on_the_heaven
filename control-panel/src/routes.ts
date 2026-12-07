@@ -22,6 +22,7 @@ import {
   recentFailures,
 } from "./meta.js";
 import { checkDatabase, forgetHealth } from "./monitor.js";
+import { cpuNow, cpuSeries } from "./cpu.js";
 import { cachedSnapshot, getSnapshot } from "./system.js";
 
 const engineLabel = { postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" } as const;
@@ -284,10 +285,18 @@ export async function registerRoutes(app: FastifyInstance) {
       const bucketNames = new Set(buckets.filter((b) => canBucket(p, "buckets.view", b.id)).map((b) => b.name));
       return {
         ...snap,
+        load: cpuNow().load,
+        cpu: cpuNow(),
         databases: snap.databases.filter((d) => dbIds.has(d.id)),
         buckets: snap.buckets.filter((b) => bucketNames.has(b.name)),
         lastBackup: can(p, "activity.view") ? lastBackup : null,
       };
+    });
+
+    api.get("/api/system/cpu", { preHandler: need("server.view") }, async (req, reply) => {
+      const hours = Number((req.query as { hours?: string }).hours ?? 24);
+      if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 31) return reply.code(400).send({ error: "hours must be a whole number from 1 to 744" });
+      return { hours, now: cpuNow(), points: await cpuSeries(hours) };
     });
   });
 }

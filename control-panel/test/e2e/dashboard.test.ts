@@ -159,13 +159,17 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     assert.notEqual(shown, before);
   });
 
-  step("server page: disk, memory and the size of each database", async () => {
+  step("server page: CPU, disk, memory and the size of each database", async () => {
     await page.click('.tabs a[href="#server"]');
     await page.locator("#sv-stats .stat .meter").first().waitFor();
     await page.click("#sv-refresh");
     await page.locator(".usage-row", { hasText: DB }).waitFor();
     assert.match((await page.textContent(`.usage-row:has-text("${DB}") .u-size`)) ?? "", /\d+(\.\d)? (KB|MB)/);
-    assert.match((await page.textContent("#sv-stats")) ?? "", /Disk[\s\S]*Memory[\s\S]*Redis memory[\s\S]*Last backup/);
+    assert.match((await page.textContent("#sv-stats")) ?? "", /CPU[\s\S]*Disk[\s\S]*Memory[\s\S]*Redis memory[\s\S]*Last backup/);
+    // The CPU chart: a drawing once a minute has passed, a note before that.
+    await page.locator("#sv-cpu-chart svg, #sv-cpu-chart p").first().waitFor();
+    await page.click('#sv-cpu-range [data-hours="1"]');
+    await page.locator('#sv-cpu-range [data-hours="1"].active').waitFor();
   });
 
   step("activity page lists what just happened, and filters problems", async () => {

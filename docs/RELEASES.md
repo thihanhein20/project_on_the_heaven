@@ -15,13 +15,13 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
-## v0.18.1 · Xiphias
+## v0.19.0 · Whirlwind
 
-**The dashboard no longer goes down when Postgres drops a connection.** When Postgres restarted or closed an idle
-connection, the panel stopped with "Connection terminated unexpectedly" and restarted, which dropped requests and
-forgot what it keeps in memory, such as login throttles and open encrypted-data viewer links. Heaven's own database
-connections, and the ones it uses to create and check your Postgres databases, now log the error, drop the broken
-connection and open a new one on the next query.
+**CPU monitoring.** The Server page shows the whole server's CPU, measured every 5 seconds: a tile with the last
+5 minutes' average, the cores and what it is right now, and a chart of the last hour, day or week with the average
+and peak of each minute. When CPU stays at 90% or more for 10 minutes, the sidebar light turns yellow, the Server
+page says so, and the Activity history gets a warning; a deploy or a backup is shorter than that and doesn't warn.
+`GET /api/system` includes `cpu`, and `GET /api/system/cpu` returns the history.
 
 ## v0.18.0 · Vortex
 

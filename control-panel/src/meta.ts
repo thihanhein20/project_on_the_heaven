@@ -51,6 +51,14 @@ export async function migrate(): Promise<void> {
     CREATE INDEX IF NOT EXISTS latency_checks_db_time
       ON latency_checks (database_id, checked_at DESC);
 
+    -- The whole server's CPU use, one row per minute (see cpu.ts).
+    CREATE TABLE IF NOT EXISTS cpu_usage (
+      at        timestamptz PRIMARY KEY,
+      avg_pct   real NOT NULL,
+      max_pct   real NOT NULL,
+      steal_pct real NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS buckets (
       id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       name       text NOT NULL UNIQUE,
