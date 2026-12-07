@@ -62,7 +62,10 @@ async function readTimes(): Promise<CpuTimes | null> {
 
 export interface CpuAlertState { busy: number; calm: number; alerting: boolean }
 
-/** Feeds one minute's average. Returns "busy" once when it has stayed high, "calm" once when it's over. */
+/**
+ * Feeds one minute's average. Returns "busy" once when it has stayed high, "calm" once when it's over.
+ * Proven in proofs/HeavenProofs/CpuAlert.lean (never early, no flicker, never silent): change both together.
+ */
 export function nextCpuAlert(state: CpuAlertState, minuteAvg: number): { state: CpuAlertState; event?: "busy" | "calm" } {
   const busy = minuteAvg >= BUSY_PCT ? state.busy + 1 : 0;
   const calm = minuteAvg < CALM_PCT ? state.calm + 1 : 0;

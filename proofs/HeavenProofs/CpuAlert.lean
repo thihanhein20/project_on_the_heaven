@@ -106,7 +106,7 @@ theorem step_none_keeps_alerting {s : State} {m : Minute} (h : (step s m).2 = no
   · split at h
     · simp at h
     · rename_i h1 h2
-      rw [if_neg h1, if_neg h2]
+      rw [ite_eq_right h1, ite_eq_right h2]
 
 /-! ## The counters are exactly "how many in a row" -/
 
@@ -159,7 +159,7 @@ theorem all_clear_needs_five_calm_minutes (older : List Minute) (m : Minute)
 theorem mem_take_of_short (r m : Minute) (recent older : List Minute) (n : Nat)
     (short : recent.length < n) : m ∈ (r :: (recent ++ m :: older)).take (n + 1) := by
   rw [show r :: (recent ++ m :: older) = (r :: recent) ++ (m :: older) from rfl,
-    List.take_append_eq_append_take, List.take_of_length_le (by simp; omega)]
+    List.take_append, List.take_of_length_le (by simp; omega)]
   apply List.mem_append_right
   obtain ⟨j, hj⟩ : ∃ j, n + 1 - (r :: recent).length = j + 1 :=
     ⟨n + 1 - (r :: recent).length - 1, by simp; omega⟩
@@ -232,14 +232,20 @@ theorem feed_busy (k : Nat) : ∀ s : State,
         · subst hk; exact Or.inl (Or.inr (by omega))
         · exact Or.inr ⟨by omega, by omega⟩
 
+/-- After one calm minute or more, the alarm is on only if it was on and fewer than 5 calm minutes in a row
+    have passed. (Not for zero minutes: a made-up state can be "on" with any count.) -/
 theorem feed_calm (k : Nat) : ∀ s : State,
-    ((feed s (List.replicate k .calm)).alerting = true ↔ s.alerting = true ∧ s.calm + k < 5) := by
+    ((feed s (List.replicate (k + 1) .calm)).alerting = true ↔ s.alerting = true ∧ s.calm + k + 1 < 5) := by
   induction k with
-  | zero => intro s; simp [feed]; omega
+  | zero =>
+    intro s
+    simp only [List.replicate_succ, List.replicate_zero, feed]
+    exact (calm_step s).2
   | succ k ih =>
     intro s
     obtain ⟨hc, ha⟩ := calm_step s
-    simp only [List.replicate_succ, feed]
+    rw [List.replicate_succ]
+    simp only [feed]
     rw [ih, ha, hc]
     constructor
     · rintro ⟨⟨h, -⟩, hk⟩; exact ⟨h, by omega⟩
@@ -253,7 +259,7 @@ theorem ten_busy_minutes_raise_the_alarm (s : State) :
 /-- Whatever came before, 5 calm minutes in a row leave the alarm off. -/
 theorem five_calm_minutes_end_the_alarm (s : State) :
     (feed s (List.replicate 5 .calm)).alerting = false := by
-  have h := feed_calm 5 s
+  have h := feed_calm 4 s
   cases ha : (feed s (List.replicate 5 .calm)).alerting
   · rfl
   · rw [ha] at h; exact absurd (h.mp rfl).2 (by omega)

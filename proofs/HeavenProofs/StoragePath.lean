@@ -85,7 +85,7 @@ theorem valid_walk (segs : List Segment) :
     intro here hv
     obtain ⟨h12, h3⟩ := not_bad (hv s (by simp))
     simp only [resolveIn]
-    rw [if_neg h12, if_neg h3, ih (s :: here) (fun x hx => hv x (by simp [hx]))]
+    rw [ite_eq_right h12, ite_eq_right h3, ih (s :: here) (fun x hx => hv x (by simp [hx]))]
     simp
 
 /-- Every piece of an accepted path is a real name. -/
