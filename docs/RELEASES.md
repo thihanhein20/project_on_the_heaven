@@ -15,6 +15,14 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.19.1 · Xiphias
+
+**The dashboard no longer goes down when Postgres drops a connection.** When Postgres restarted or closed an idle
+connection, the panel stopped with "Connection terminated unexpectedly" and restarted, which dropped requests and
+forgot what it keeps in memory, such as login throttles and open encrypted-data viewer links. Heaven's own database
+connections, and the ones it uses to create and check your Postgres databases, now log the error, drop the broken
+connection and open a new one on the next query.
+
 ## v0.19.0 · Whirlwind
 
 **CPU monitoring.** The Server page shows the whole server's CPU, measured every 5 seconds: a tile with the last

@@ -14,6 +14,7 @@ import { config } from "./config.js";
 import { closeEngines } from "./engines/index.js";
 import { registerLinkRoutes, startLinkSweeper } from "./link-routes.js";
 import { meta, migrate } from "./meta.js";
+import { setPgLogger } from "./pg-errors.js";
 import { releaseLabel } from "./release.js";
 import { loadHealth, startMonitor } from "./monitor.js";
 import { registerRoutes } from "./routes.js";
@@ -32,6 +33,7 @@ const app = Fastify({
   trustProxy: true, // behind Caddy
 });
 setActivityLogger(app.log);
+setPgLogger(app.log);
 
 app.setErrorHandler((err, req, reply) => {
   if (err instanceof ZodError) return reply.code(400).send({ error: err.issues[0]?.message ?? "Invalid input" });
