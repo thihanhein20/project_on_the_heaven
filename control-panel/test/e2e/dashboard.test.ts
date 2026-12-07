@@ -160,6 +160,24 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     assert.notEqual(shown, before);
   });
 
+  step("pause the database, then resume it", async () => {
+    await page.click("#d-pause");
+    await page.locator(".toast", { hasText: `Paused ${DB}` }).waitFor();
+    await page.locator("#d-status.status.paused").waitFor();
+    assert.equal(await page.textContent("#d-pause-title"), "Database paused");
+    assert.ok(await page.isDisabled("#d-check"));
+    assert.ok(await page.isDisabled("#d-rotate"));
+    assert.equal(await page.locator('#d-tabs a.is-off[data-sub="query"]').count(), 1); // the console signs in as the paused user
+    await page.click('.tabs a[href="#databases"]');
+    await page.locator(".card.is-paused .status.paused").waitFor();
+    await page.locator("#home-stats", { hasText: "1 paused" }).waitFor(); // not counted as down
+    await page.click(".card.is-paused");
+    await page.click("#d-pause");
+    await page.locator(".toast", { hasText: `Resumed ${DB}` }).waitFor();
+    await page.locator("#d-status.status.up").waitFor();
+    assert.equal(await page.locator("#d-tabs a.is-off").count(), 0);
+  });
+
   step("server page: CPU, disk, memory and the size of each database", async () => {
     await page.click('.tabs a[href="#server"]');
     await page.locator("#sv-stats .stat .meter").first().waitFor();
@@ -325,6 +343,15 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.uncheck("#ap-registration");
     await page.click('#ap-settings button[type="submit"]');
     await page.locator("#ap-open", { hasText: "Closed" }).waitFor();
+
+    // Pausing: the app's API answers 503 "paused" until it is resumed.
+    await page.click("#ap-pause");
+    await page.locator("#ap-paused.status.paused").waitFor();
+    const paused = await fetch(`${apiUrl}/me`, { headers: { Authorization: `Bearer ${reg.secret}` } });
+    assert.equal(paused.status, 503);
+    await page.click("#ap-pause");
+    await page.locator("#ap-paused").waitFor({ state: "hidden" });
+    assert.equal((await fetch(`${apiUrl}/me`, { headers: { Authorization: `Bearer ${reg.secret}` } })).status, 200);
 
     await page.fill("#ap-confirm", APP);
     await page.click("#ap-delete-form button");

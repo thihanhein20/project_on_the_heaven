@@ -60,11 +60,11 @@ async function loadApps() {
   $("apps-empty").hidden = apps.length > 0;
   $("app-list").hidden = apps.length === 0;
   $("app-list").innerHTML = apps.map((a) => `
-    <a class="card" href="#apps/${a.id}">
+    <a class="card${a.paused ? " is-paused" : ""}" href="#apps/${a.id}">
       <div class="card-top">
         <span class="engine-mark app"><svg class="ic"><use href="#i-apps"/></svg></span>
         <span class="card-title"><span class="card-name">${esc(a.name)}</span><span class="card-sub">Created ${new Date(a.createdAt).toLocaleDateString()}</span></span>
-        <span class="badge${a.registrationOpen ? "" : " closed"}">${a.registrationOpen ? "Open" : "Closed"}</span>
+        ${a.paused ? `<span class="status paused">paused</span>` : `<span class="badge${a.registrationOpen ? "" : " closed"}">${a.registrationOpen ? "Open" : "Closed"}</span>`}
       </div>
       <div class="card-metric"><span class="card-latency">${a.stats.users.toLocaleString()}</span><span class="muted small">${a.stats.users === 1 ? "user" : "users"}</span></div>
       <div class="card-meta"><span><b>${a.stats.activeDay.toLocaleString()}</b> active today</span><span><b>${plural(a.stats.documents, "document")}</b></span><span><b>${fmtBytes(a.stats.bytes)}</b> stored</span></div>
@@ -99,6 +99,9 @@ async function loadApp(id, withForm) {
   $("ap-name").textContent = app.name;
   $("ap-open").textContent = app.registrationOpen ? "Open to new users" : "Closed to new users";
   $("ap-open").className = `badge${app.registrationOpen ? "" : " closed"}`;
+  $("ap-paused").hidden = !app.paused;
+  $("ap-paused").textContent = app.paused ? `paused ${ago(app.pausedAt)}` : "";
+  renderPause(app);
   $("ap-id").textContent = app.name;
   $("ap-url").textContent = app.apiUrl;
   const browse = $("ap-browse");
@@ -126,6 +129,43 @@ async function loadApp(id, withForm) {
   }
   renderUsers(users);
 }
+
+/** A paused app keeps its data; its API answers 503 "This app is paused" until it is resumed. */
+function renderPause(app) {
+  $("ap-pause-panel").classList.toggle("is-paused", app.paused);
+  $("ap-pause-error").textContent = "";
+  const btn = $("ap-pause");
+  if (app.paused) {
+    $("ap-pause-title").textContent = "App paused";
+    $("ap-pause-text").textContent = `Paused ${ago(app.pausedAt)}. Every request from the app gets "This app is paused" (503), and nothing is deleted. Resume to let it work again: users keep their keys and data.`;
+    btn.innerHTML = `<svg class="ic fill"><use href="#i-play"/></svg>Resume`;
+    btn.className = "small-btn primary";
+    btn.dataset.act = "resume";
+  } else {
+    $("ap-pause-title").textContent = "Pause app";
+    $("ap-pause-text").textContent = `Stops the app's API without deleting anything: requests get "This app is paused" (503) until you resume. Users, keys and data are kept.`;
+    btn.innerHTML = `<svg class="ic"><use href="#i-pause"/></svg>Pause`;
+    btn.className = "small-btn";
+    btn.dataset.act = "pause";
+  }
+}
+
+$("ap-pause").addEventListener("click", async () => {
+  if (!current) return;
+  const btn = $("ap-pause");
+  const act = btn.dataset.act;
+  btn.disabled = true;
+  $("ap-pause-error").textContent = "";
+  try {
+    await api(`/api/apps/${current.id}/${act}`, { method: "POST" });
+    toast(act === "pause" ? `Paused ${current.name}` : `Resumed ${current.name}`);
+    await loadApp(current.id, false);
+  } catch (err) {
+    $("ap-pause-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function renderUsers({ users, total }) {
   $("ap-users-note").textContent = total > users.length ? `Showing the ${users.length} most recently active of ${total.toLocaleString()}` : "";

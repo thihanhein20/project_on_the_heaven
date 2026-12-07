@@ -11,9 +11,9 @@ const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "
 /** Short names for the role editor; the long description comes from the server. */
 const PERM_NAMES = {
   "databases.view": "View", "databases.credentials": "See passwords", "databases.query": "Query & browse",
-  "databases.create": "Create", "databases.rotate": "Rotate passwords", "databases.delete": "Delete",
+  "databases.create": "Create", "databases.rotate": "Rotate passwords", "databases.delete": "Pause & delete",
   "buckets.view": "View & download", "buckets.write": "Upload & change files", "buckets.create": "Create",
-  "buckets.manage": "API keys & settings", "apps.view": "View apps & users", "apps.unlock": "Unlock encrypted data", "apps.manage": "Create, limit & delete",
+  "buckets.manage": "API keys & settings", "apps.view": "View apps & users", "apps.unlock": "Unlock encrypted data", "apps.manage": "Create, pause, limit & delete",
   "server.view": "Server page", "activity.view": "Activity",
   "users.manage": "Accounts & roles",
 };

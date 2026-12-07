@@ -57,6 +57,22 @@ export const mongoEngine: Engine = {
     await admin.db(name).command({ updateUser: username, pwd: password });
   },
 
+  async pause(name, username) {
+    // MongoDB can't switch a user off, so remove it (its data stays) and end its sessions.
+    // Resume creates it again with the same password, stored encrypted by Heaven.
+    await admin.db(name).command({ dropUser: username }).catch((err) => {
+      if (err?.codeName !== "UserNotFound") throw err;
+    });
+    await admin.db("admin").command({ killAllSessionsByPattern: [{ users: [{ user: username, db: name }] }] }).catch(() => {});
+  },
+
+  async resume(name, username, password) {
+    await admin.db(name).command({ createUser: username, pwd: password, roles: [{ role: "dbOwner", db: name }] }).catch(async (err) => {
+      if (err?.code !== 51003) throw err; // already there: make sure it has the stored password
+      await admin.db(name).command({ updateUser: username, pwd: password, roles: [{ role: "dbOwner", db: name }] });
+    });
+  },
+
   async size(name) {
     const s = await admin.db(name).command({ dbStats: 1 });
     return { bytes: Number(s.storageSize ?? 0) + Number(s.indexSize ?? 0), items: Number(s.collections ?? 0) };

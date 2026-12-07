@@ -78,7 +78,7 @@ export function startMonitor(log: FastifyBaseLogger): () => void {
     if (running) return; // previous round still in progress
     running = true;
     try {
-      const dbs = await listDatabases();
+      const dbs = (await listDatabases()).filter((db) => !db.pausedAt); // a paused database refuses logins on purpose
       const results = await Promise.allSettled(dbs.map(checkDatabase));
       results.forEach((r, i) => {
         if (r.status === "rejected") log.error({ err: r.reason, db: dbs[i].name }, "check failed to record");

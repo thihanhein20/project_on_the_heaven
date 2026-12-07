@@ -375,6 +375,11 @@ a.src-pill.app:hover { border-color: var(--link); }
 .status.slow::before { content: "!"; }
 .status.down { background: var(--bad-soft); color: var(--bad-text); }
 .status.down::before { content: "✕"; }
+.status.paused { background: var(--surface-2); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.status.paused::before { content: "‖"; }
+/* Paused on purpose: dim the numbers so a paused card doesn't read as an outage. */
+.card.is-paused .card-metric, .card.is-paused .card-meta, .card.is-paused .spark,
+#d-stats.is-paused .value, #d-chart.is-paused { opacity: .45; }
 
 /* Empty states */
 .empty-card {
@@ -484,6 +489,11 @@ dialog.drawer {
 .failures li { padding: 8px 0; border-bottom: 1px solid var(--border); display: flex; gap: 12px; }
 .failures li:last-child { border-bottom: none; }
 .failures time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pause-panel.is-paused { border-color: var(--border-strong); background: var(--surface-2); }
+.pause-panel .panel-head { margin-bottom: 0; }
+.pause-panel p.muted { max-width: 640px; }
+.pause-panel .error:empty { display: none; }
+.subtabs a.is-off { opacity: .4; pointer-events: none; }
 .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
 .danger-zone h2, .danger-zone h3 { color: var(--bad-text); }
 .danger-zone.inset { margin-top: 26px; padding: 16px; border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--border)); border-radius: var(--radius); }

@@ -4,7 +4,7 @@ import { can, grantToRole, type Permission, type Principal } from "./accounts.js
 import { record } from "./activity.js";
 import {
   APP_NAME, type AppRecord, appForRequest, appStats, changesSince, checkDocument, COLLECTION_NAME, countAppUsers, createAppUser,
-  DEFAULT_LIMITS, deleteAppRecord, deleteDocument, deleteUserData, DOCUMENT_ID, documentBytes, forgetAppClient, getApp, getAppByName,
+  DEFAULT_LIMITS, deleteAppRecord, deleteDocument, deleteUserData, DOCUMENT_ID, documentBytes, forgetAppClient, getApp, getAppByName, setAppPaused,
   getAppUser, getDocument, insertApp, LIMIT_CEILINGS, listApps, listAppUsers, listDocuments, noteRequest, prepareAppDatabase, putDocument,
   QuotaError, setUserBlocked, updateApp, userForSecret, Window, type AppUser,
 } from "./appdata.js";
@@ -22,6 +22,7 @@ export const canApp = (p: Principal, perm: Permission, app: AppRecord) => can(p,
 function appView(app: AppRecord, baseUrl: string, stats?: { users: number; bytes: number; documents: number; requests: number; activeDay: number }) {
   return {
     id: app.id, name: app.name, databaseId: app.databaseId, createdAt: app.createdAt, registrationOpen: app.registrationOpen,
+    paused: app.pausedAt !== null, pausedAt: app.pausedAt,
     limits: { maxUsers: app.maxUsers, maxBytesPerUser: app.maxBytesPerUser, maxDocBytes: app.maxDocBytes, requestsPerMinute: app.requestsPerMinute },
     apiUrl: `${baseUrl}/data/v1/${app.name}`,
     stats: stats ?? { users: 0, bytes: 0, documents: 0, requests: 0, activeDay: 0 },
@@ -70,6 +71,10 @@ async function loadPublicApp(req: FastifyRequest, reply: FastifyReply): Promise<
   const app = APP_NAME.test(name) ? await appForRequest(name) : null;
   if (!app) {
     await err(reply, 404, "No app with that App ID");
+    return null;
+  }
+  if (app.pausedAt) {
+    await err(reply, 503, "This app is paused. Try again later.", { paused: true });
     return null;
   }
   return app;
@@ -310,6 +315,24 @@ async function registerDashboardApi(app: FastifyInstance) {
       const stats = await appStats(found.id);
       return { ...appView(updated, baseUrlOf(req), stats.get(found.id)), defaults: DEFAULT_LIMITS, ceilings: LIMIT_CEILINGS };
     });
+
+    // ---- pause / resume: the app's API answers 503 "This app is paused" to everyone; nothing is deleted ----
+    for (const [action, paused] of [["pause", true], ["resume", false]] as const) {
+      api.post(`/api/apps/:id/${action}`, async (req, reply) => {
+        const found = await loadApp(req, reply, "apps.manage");
+        if (!found) return;
+        let app = found;
+        if ((found.pausedAt !== null) !== paused) {
+          app = (await setAppPaused(found.id, paused))!;
+          await record(paused
+            ? { kind: "app.paused", level: "warn", target: found.name, ip: req.ip, actor: actorOf(req),
+                message: `Paused app ${found.name}: its API refuses every request until it is resumed` }
+            : { kind: "app.resumed", target: found.name, ip: req.ip, actor: actorOf(req), message: `Resumed app ${found.name}` });
+        }
+        const stats = await appStats(found.id);
+        return { ...appView(app, baseUrlOf(req), stats.get(found.id)), defaults: DEFAULT_LIMITS, ceilings: LIMIT_CEILINGS };
+      });
+    }
 
     api.delete("/api/apps/:id", async (req, reply) => {
       const found = await loadApp(req, reply, "apps.manage");

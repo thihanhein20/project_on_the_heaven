@@ -34,6 +34,7 @@
     <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.2h7a2 2 0 0 1 2 2v8.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l1.5 1.5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -244,6 +245,19 @@
 
             <section class="panel card-section" id="d-failures"></section>
 
+            <section class="panel pause-panel" id="d-pause-panel" data-perm="databases.delete">
+              <div class="panel-head">
+                <div>
+                  <h2 id="d-pause-title">Pause database</h2>
+                  <p class="muted small" id="d-pause-text"></p>
+                </div>
+                <div class="panel-actions">
+                  <button id="d-pause" class="small-btn"></button>
+                </div>
+              </div>
+              <p id="d-pause-error" class="error" role="alert"></p>
+            </section>
+
             <section class="panel danger-zone" data-perm="databases.delete">
               <div class="panel-head">
                 <div>
@@ -446,6 +460,7 @@
             <div class="title-row">
               <h1 id="ap-name"></h1>
               <span id="ap-open" class="badge"></span>
+              <span id="ap-paused" class="status paused" hidden></span>
             </div>
           </div>
           <div class="stat-row" id="ap-stats"></div>
@@ -493,6 +508,19 @@
 
           <div class="section-head"><h2>Users</h2><span id="ap-users-note" class="muted small"></span></div>
           <section class="panel flush"><div id="ap-users"></div></section>
+
+          <section class="panel pause-panel" id="ap-pause-panel" data-perm="apps.manage">
+            <div class="panel-head">
+              <div>
+                <h2 id="ap-pause-title">Pause app</h2>
+                <p class="muted small" id="ap-pause-text"></p>
+              </div>
+              <div class="panel-actions">
+                <button id="ap-pause" class="small-btn"></button>
+              </div>
+            </div>
+            <p id="ap-pause-error" class="error" role="alert"></p>
+          </section>
 
           <section class="panel danger-zone" data-perm="apps.manage">
             <div class="panel-head">

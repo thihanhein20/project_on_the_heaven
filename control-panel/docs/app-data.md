@@ -392,6 +392,7 @@ If an app stores several collections, `changes` includes all of them: decode `da
 | `404` | No app with that App ID, or no document with that id | Check the App ID, or treat as missing |
 | `413` | The document is too large, or the user's storage is full | Show a message: the owner can raise the limit |
 | `429` | Too many requests a minute, too many registrations from one address (10 an hour), or too many wrong keys (30 in 15 minutes) | Wait for `Retry-After` seconds, then retry |
+| `503` | The owner paused the app: `{"error": "This app is paused. Try again later.", "paused": true}` | Keep changes locally and try again later, for example when the app opens next |
 | `5xx` | Something failed on the server | Retry with backoff, keep the change locally meanwhile |
 
 Each app has its own limits, set on its page in the dashboard:
@@ -418,6 +419,13 @@ db.documents.find({ collection: "expenses", deleted: false }).limit(20)
 Change documents through the API rather than by editing them in the database, so that sizes, usage and sync stay right.
 
 If your app encrypts its records on the device, these views show only locked blobs. To read them, link the browser with your phone: see [Encrypted app data](encrypted-data.md).
+
+## Pausing an app
+
+**Pause** on an app's page stops its API without deleting anything: every request, including `register`, gets `503`
+with `"paused": true` until you press **Resume**. Users keep their keys and data, so nothing has to be set up again.
+Use it to stop an app for a while, for example during maintenance. Its database is paused this way, not from the
+Databases page.
 
 ## Apps just for you
 

@@ -69,6 +69,15 @@ export const postgresEngine: Engine = {
     await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", [username]);
   },
 
+  async pause(_name, username) {
+    await admin.query(`ALTER ROLE ${escapeIdentifier(username)} NOLOGIN`);
+    await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", [username]);
+  },
+
+  async resume(_name, username) {
+    await admin.query(`ALTER ROLE ${escapeIdentifier(username)} LOGIN`);
+  },
+
   async size(name) {
     const { rows } = await admin.query("SELECT pg_database_size($1)::bigint AS bytes", [name]);
     // Counting tables needs a connection to that database; the admin pool is on "postgres".

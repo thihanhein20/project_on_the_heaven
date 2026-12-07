@@ -20,6 +20,7 @@ import {
   listDatabases,
   meta,
   recentFailures,
+  setDatabasePaused,
 } from "./meta.js";
 import { checkDatabase, forgetHealth } from "./monitor.js";
 import { cpuNow, cpuSeries } from "./cpu.js";
@@ -52,7 +53,7 @@ const idParams = z.object({ id: z.string().uuid() });
 function publicView(db: DatabaseRecord, app: { id: string; name: string } | null = null) {
   return {
     id: db.id, name: db.name, engine: db.engine, username: db.username, createdAt: db.createdAt, size: sizeOf(db.id),
-    source: app ? "app" : "direct", app,
+    source: app ? "app" : "direct", app, paused: db.pausedAt !== null, pausedAt: db.pausedAt,
   };
 }
 
@@ -76,6 +77,11 @@ async function loadDb(req: FastifyRequest, reply: FastifyReply, perm: Permission
   }
   if (!canDatabase(p, perm, id)) {
     await forbidden(reply);
+    return null;
+  }
+  // A paused database's user can't log in, so browsing, queries and new passwords wait until it is resumed.
+  if (db.pausedAt && (perm === "databases.query" || perm === "databases.rotate")) {
+    await reply.code(409).send({ error: "This database is paused. Resume it first.", paused: true });
     return null;
   }
   return db;
@@ -198,7 +204,36 @@ export async function registerRoutes(app: FastifyInstance) {
     api.post("/api/databases/:id/check", async (req, reply) => {
       const db = await loadDb(req, reply, "databases.view");
       if (!db) return;
+      if (db.pausedAt) return reply.code(409).send({ error: "This database is paused, so it isn't checked. Resume it first.", paused: true });
       return checkDatabase(db);
+    });
+
+    // ---- pause / resume: the database's user can't log in while paused; nothing else changes ----
+    api.post("/api/databases/:id/pause", async (req, reply) => {
+      const db = await loadDb(req, reply, "databases.delete");
+      if (!db) return;
+      const owner = await appUsingDatabase(db.id);
+      if (owner) return reply.code(409).send({ error: `This database holds the data of the app ${owner.name}. Pause the app on the Apps page instead.` });
+      if (db.pausedAt) return publicView(db);
+      await engines[db.engine].pause(db.name, db.username);
+      const paused = (await setDatabasePaused(db.id, true))!;
+      await engines[db.engine].forget(db.id);
+      forgetHealth(db.id);
+      await record({ kind: "database.paused", level: "warn", target: db.name, ip: req.ip, actor: actorOf(req),
+        message: `Paused ${engineLabel[db.engine]} database ${db.name}: its user can't log in until it is resumed`, details: { engine: db.engine } });
+      return publicView(paused);
+    });
+
+    api.post("/api/databases/:id/resume", async (req, reply) => {
+      const db = await loadDb(req, reply, "databases.delete");
+      if (!db) return;
+      if (!db.pausedAt) return publicView(db);
+      await engines[db.engine].resume(db.name, db.username, decrypt(db.passwordEnc));
+      const resumed = (await setDatabasePaused(db.id, false))!;
+      await record({ kind: "database.resumed", target: db.name, ip: req.ip, actor: actorOf(req),
+        message: `Resumed ${engineLabel[db.engine]} database ${db.name}`, details: { engine: db.engine } });
+      void checkDatabase(resumed).catch(() => {}); // show it as up straight away
+      return publicView(resumed);
     });
 
     // ---- explorer: tables, relationships and a query console (runs as the database's own user) ----

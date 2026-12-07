@@ -26,6 +26,8 @@ An account can only use the endpoints its role allows; others answer `403`. Afte
 | `POST` | `/api/databases/<id>/rotate-password` | New password. Disconnects everything using the old one |
 | `GET` | `/api/databases/<id>/latency?hours=24` | Response times over time (1 to 720 hours) |
 | `POST` | `/api/databases/<id>/check` | Check it now |
+| `POST` | `/api/databases/<id>/pause` | Pause it: its user can't log in and open connections are closed. Nothing is deleted |
+| `POST` | `/api/databases/<id>/resume` | Let its user log in again, with the same password |
 | `DELETE` | `/api/databases/<id>` | Delete it and all its data: `{"confirm": "<name>"}` |
 
 ### Create a database
@@ -64,6 +66,8 @@ Response `201`:
   "size": null,
   "source": "direct",
   "app": null,
+  "paused": false,
+  "pausedAt": null,
   "connection": {
     "external": "postgresql://blog_user:...@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require",
     "internal": "postgresql://blog_user:...@postgres:5432/blog",
@@ -76,6 +80,11 @@ Response `201`:
 string) or `"app"` for one that holds an [App Data](app-data.md) app's data (apps reach it with the app's URL and
 keys). For `"app"`, `app` is `{"id": "...", "name": "expenses"}`; otherwise it is `null`. The dashboard shows this as
 a **Direct** or **App** label on each database.
+
+`paused` is `true` while the database is paused, and `pausedAt` says since when. While it is paused, its query
+console, `check` and `rotate-password` answer `409`, and Heaven doesn't check it, so it never shows as down. Pausing
+and resuming need the **Pause, resume and delete databases** permission and are safe to repeat. A database that holds an App Data app's
+data can't be paused here (`409`): pause the app instead.
 
 Redis databases also have `connection.keyPrefix`, for example `"blog:"`. `409` means a database of that engine and name exists already.
 
@@ -114,6 +123,8 @@ Apps for [App Data](app-data.md). Each app's data is in its own MongoDB database
 | `PATCH` | `/api/apps/<id>` | `{"registrationOpen": false}` and/or `{"limits": {"maxUsers": 5, "maxBytesPerUser": 52428800, "maxDocBytes": 262144, "requestsPerMinute": 120}}` |
 | `GET` | `/api/apps/<id>/users?limit=50&offset=0` | Users, most recently active first: `{"users": [...], "total": 3}` |
 | `PATCH` | `/api/apps/<id>/users/<userId>` | Block or unblock: `{"blocked": true}` |
+| `POST` | `/api/apps/<id>/pause` | Pause the app: every request to its API gets `503`. Nothing is deleted |
+| `POST` | `/api/apps/<id>/resume` | Let the app's API answer again |
 | `DELETE` | `/api/apps/<id>/users/<userId>` | Delete a user and everything they stored |
 | `DELETE` | `/api/apps/<id>` | Delete the app, its users and its database: `{"confirm": "<name>"}` |
 
