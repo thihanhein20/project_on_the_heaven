@@ -51,8 +51,10 @@ Errors from PostgreSQL, MongoDB and Redis come from the database itself, through
 
 | Error | Cause |
 |---|---|
-| `self-signed certificate` | The driver verifies certificates. Use the setting for your driver in [Databases](databases.md#tls-and-the-self-signed-certificate) |
-| `pg_hba.conf rejects connection ... no encryption` | The app connected to PostgreSQL without TLS. Use the connection string as it is, with `sslmode=require` (or `no-verify`, see above) |
+| `self-signed certificate` | The driver verifies certificates and the server has no verified one yet. Use the setting for your driver in [Databases](databases.md#tls-certificates) |
+| `root certificate file ... does not exist` | A libpq client (psql, psycopg) checks the certificate but wasn't told which authorities to trust. Use the setting in [Databases](databases.md#tls-certificates) |
+| `Hostname/IP does not match certificate` / `certificate is not valid for` | The app connects with an IP address or another name. Use the host in the connection string from the dashboard |
+| `pg_hba.conf rejects connection ... no encryption` | The app connected to PostgreSQL without TLS. Use the connection string as it is, with `{{PG_TLS}}` |
 | `password authentication failed` / `Authentication failed` / `WRONGPASS` | The password was rotated. Copy the new connection string from the dashboard |
 | `NOPERM No permissions to access a key` | A Redis key without the database's prefix. See [Redis](redis.md#the-key-prefix) |
 | `NOPERM ... has no permissions to run the '...' command` | A Redis command that isn't allowed. See [Redis](redis.md#commands-that-are-not-allowed) |

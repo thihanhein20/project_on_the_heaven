@@ -124,6 +124,8 @@ jobs:
           sed -i 's/^COOKIE_SECURE=.*/COOKIE_SECURE=false/' .env
           # Open the Postgres port like a server whose apps connect from the internet, to test TLS is enforced.
           sed -i 's/^POSTGRES_BIND=.*/POSTGRES_BIND=0.0.0.0/' .env
+          # Pick up Caddy's certificate within seconds instead of minutes.
+          echo "CERT_CHECK_SECONDS=3" >> .env
 
       - name: Build and start Heaven (Postgres, MongoDB, panel)
         run: docker compose up -d --build postgres mongo panel
@@ -182,6 +184,41 @@ jobs:
           rm -f updating.html
           for i in $(seq 1 60); do curl -fsS http://localhost:8080/healthz >/dev/null && exit 0; sleep 1; done
           echo "::error::Panel did not come back"; exit 1
+
+      - name: Databases switch to Caddy's certificate, and apps can verify it
+        run: |
+          set -a; . ./.env; set +a
+          # On localhost Caddy's certificate comes from its own local authority; on a server with a domain it is
+          # Let's Encrypt's. Either way the databases must present it, with no restart, and it must verify.
+          for i in $(seq 1 60); do
+            docker compose exec -T caddy test -f /data/caddy/certificates/local/localhost/localhost.crt && break; sleep 1
+          done
+          docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
+          started=$(docker inspect -f '{{.State.StartedAt}}' heaven-postgres-1 heaven-mongo-1 heaven-redis-1)
+          served() { port=$1; shift; echo | openssl s_client -connect "127.0.0.1:$port" "$@" -servername localhost 2>/dev/null | openssl x509 -noout -issuer 2>/dev/null; }
+          for i in $(seq 1 90); do
+            served "${PUBLIC_POSTGRES_PORT:-5432}" -starttls postgres | grep -q Caddy && served "${PUBLIC_MONGO_PORT:-27017}" | grep -q Caddy \
+              && served "${PUBLIC_REDIS_PORT:-6380}" | grep -q Caddy && break
+            sleep 1
+          done
+          echo "postgres: $(served "${PUBLIC_POSTGRES_PORT:-5432}" -starttls postgres)"
+          echo "mongo: $(served "${PUBLIC_MONGO_PORT:-27017}")"
+          echo "redis: $(served "${PUBLIC_REDIS_PORT:-6380}")"
+          docker compose logs certs certs-watch | tail -5
+          run() { docker run --rm --network host -v "$PWD/caddy-root.crt:/root.crt:ro" "$@"; }
+          out=$(run -e PGPASSWORD="$POSTGRES_PASSWORD" postgres:17-alpine psql \
+            "host=localhost port=${PUBLIC_POSTGRES_PORT:-5432} user=$POSTGRES_USER dbname=heaven sslmode=verify-full sslrootcert=/root.crt" \
+            -Atc "select ssl from pg_stat_ssl where pid = pg_backend_pid()" 2>&1)
+          echo "postgres verify-full: $out"; [ "$out" = t ] || { echo "::error::PostgreSQL's certificate did not verify"; exit 1; }
+          out=$(run mongo:8 mongosh --quiet --host localhost --port "${PUBLIC_MONGO_PORT:-27017}" --tls --tlsCAFile /root.crt \
+            -u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --eval 'db.adminCommand("ping").ok' 2>&1 | tail -1)
+          echo "mongo verified: $out"; [ "$out" = 1 ] || { echo "::error::MongoDB's certificate did not verify"; exit 1; }
+          out=$(run redis:8-alpine redis-cli -h localhost -p "${PUBLIC_REDIS_PORT:-6380}" --tls --cacert /root.crt \
+            --user heaven_admin --pass "$REDIS_PASSWORD" --no-auth-warning ping 2>&1)
+          echo "redis verified: $out"; [ "$out" = PONG ] || { echo "::error::Redis's certificate did not verify"; exit 1; }
+          [ "$(docker inspect -f '{{.State.StartedAt}}' heaven-postgres-1 heaven-mongo-1 heaven-redis-1)" = "$started" ] \
+            || { echo "::error::A database restarted to load the certificate"; exit 1; }
+          rm -f caddy-root.crt
 
       - name: Install Chromium for browser tests
         working-directory: control-panel

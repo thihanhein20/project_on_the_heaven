@@ -3,14 +3,57 @@
 Connect to a Heaven PostgreSQL database from Node.js, Python, Go or the command line. The connection string looks like this:
 
 ```text
-postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require
+postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?{{PG_TLS}}
 ```
 
+<!-- if verified -->
+> [!NOTE]
+> The database presents a verified certificate for `{{DB_HOST}}`, and `sslmode=verify-full` checks it. node-postgres
+> (`pg`), Drizzle and Go pgx check it with the string as it is. psql, psycopg and other libpq clients also need
+> `sslrootcert=system` (libpq 16 or newer) to use the system's trusted authorities, as below.
+<!-- end -->
+<!-- if not verified -->
 > [!IMPORTANT]
 > **node-postgres (`pg`) and the libraries built on it** (Drizzle, Knex, Prisma's `@prisma/adapter-pg`) treat `sslmode=require` as "verify the certificate", which fails with `self-signed certificate`. Use `sslmode=no-verify` with them. psql, psycopg, SQLAlchemy and Go pgx accept `sslmode=require` as it is.
+<!-- end -->
 
 ## Connect
 
+<!-- if verified -->
+```js tab="Node.js"
+// npm install pg
+import pg from "pg";
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+
+const { rows } = await pool.query("select id, title from posts where author_id = $1", [42]);
+```
+
+```python tab="Python"
+# pip install "psycopg[binary]"
+import os
+import psycopg
+
+with psycopg.connect(os.environ["DATABASE_URL"], sslrootcert="system") as conn:
+    rows = conn.execute("select id, title from posts where author_id = %s", (42,)).fetchall()
+```
+
+```go tab="Go"
+// go get github.com/jackc/pgx/v5
+pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+if err != nil {
+	log.Fatal(err)
+}
+defer pool.Close()
+
+rows, err := pool.Query(ctx, "select id, title from posts where author_id = $1", 42)
+```
+
+```bash tab="psql"
+psql "$DATABASE_URL&sslrootcert=system"
+```
+<!-- end -->
+<!-- if not verified -->
 ```js tab="Node.js"
 // npm install pg
 import pg from "pg";
@@ -46,9 +89,28 @@ rows, err := pool.Query(ctx, "select id, title from posts where author_id = $1",
 ```bash tab="psql"
 psql "$DATABASE_URL"
 ```
+<!-- end -->
 
 ## ORMs
 
+<!-- if verified -->
+```js tab="Drizzle"
+// npm install drizzle-orm pg
+import { drizzle } from "drizzle-orm/node-postgres";
+
+export const db = drizzle(process.env.DATABASE_URL);
+```
+
+```python tab="SQLAlchemy"
+# pip install sqlalchemy "psycopg[binary]"
+import os
+from sqlalchemy import create_engine
+
+url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
+engine = create_engine(url, pool_pre_ping=True, connect_args={"sslrootcert": "system"})
+```
+<!-- end -->
+<!-- if not verified -->
 ```js tab="Drizzle"
 // npm install drizzle-orm pg
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -64,6 +126,7 @@ from sqlalchemy import create_engine
 url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
 engine = create_engine(url, pool_pre_ping=True)
 ```
+<!-- end -->
 
 ## Creating tables
 

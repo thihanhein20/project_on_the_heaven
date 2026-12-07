@@ -52,7 +52,7 @@ Settings to check in `.env`:
 |---|---|
 | `ADMIN_EMAIL` | Your email: the first super admin account (or run `ADMIN_EMAIL=you@example.com ./scripts/init-env.sh`) |
 | `PUBLIC_HOST` | Droplet IP, or a DNS name like `db.example.com` pointing to it |
-| `DASHBOARD_DOMAIN` | e.g. `heaven.example.com` (A record → droplet IP). Gets HTTPS automatically. |
+| `DASHBOARD_DOMAIN` | e.g. `heaven.example.com` (A record → droplet IP). Gets HTTPS automatically, and the databases use the same certificate so apps can verify them (DNS only, not proxied). |
 | `POSTGRES_BIND` / `MONGO_BIND` / `REDIS_BIND` | `127.0.0.1` if all your apps run on this droplet. `0.0.0.0` if apps elsewhere must connect. |
 
 ## 4. Firewall (important)

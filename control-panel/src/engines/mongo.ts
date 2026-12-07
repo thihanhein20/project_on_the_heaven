@@ -1,4 +1,5 @@
 import { MongoClient } from "mongodb";
+import { externalHost, tlsParams } from "../certificate.js";
 import { config } from "../config.js";
 import type { DatabaseRecord } from "../meta.js";
 import type { Engine } from "./types.js";
@@ -15,6 +16,11 @@ const admin = new MongoClient(url(config.mongo.user, config.mongo.password, "adm
   serverSelectionTimeoutMS: 10_000,
   ...tlsOptions,
 });
+
+/** Has MongoDB load its certificate files again (a renewed certificate), without dropping connections. */
+export async function reloadMongoTls(): Promise<void> {
+  await admin.db("admin").command({ rotateCertificates: 1 });
+}
 
 /** One persistent client per app database, authenticating as the app's own user. */
 const probes = new Map<string, MongoClient>();
@@ -95,7 +101,7 @@ export const mongoEngine: Engine = {
   connectionInfo(db, password) {
     const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(password)}`;
     return {
-      external: `mongodb://${auth}@${config.publicHost}:${config.publicMongoPort}/${db.name}?authSource=${db.name}&tls=true&tlsAllowInvalidCertificates=true`,
+      external: `mongodb://${auth}@${externalHost()}:${config.publicMongoPort}/${db.name}?authSource=${db.name}&${tlsParams().mongo}`,
       internal: `mongodb://${auth}@mongo:27017/${db.name}?authSource=${db.name}&tls=true&tlsAllowInvalidCertificates=true`,
     };
   },

@@ -31,7 +31,12 @@ Each database and bucket belongs to one project. A database user can only reach 
 
 - **Connection string.** Each database's page in the dashboard shows a ready-to-use connection string with the user and password filled in. Put it in your app's environment, for example `DATABASE_URL`, and never commit it.
 - **Bucket API key.** Each bucket has one key that starts with `hvn_`. Your app's server sends it as `Authorization: Bearer <key>`. It never goes into browser or mobile app code.
+<!-- if verified -->
+- **Verified TLS certificate.** The database ports use TLS with the same free, automatically renewed certificate as the dashboard, for `{{DB_HOST}}`. Drivers check it like any website's; the driver pages show the few that need a setting.
+<!-- end -->
+<!-- if not verified -->
 - **Self-signed TLS certificate.** The database ports use TLS with a certificate made by the server itself. Connections are encrypted, but drivers must be told not to verify the certificate against a public authority. The driver pages in these docs show the exact option for each driver.
+<!-- end -->
 - **Store paths, not files.** Upload files to a bucket and keep the returned `path` in your database row.
 
 ## Where to go next

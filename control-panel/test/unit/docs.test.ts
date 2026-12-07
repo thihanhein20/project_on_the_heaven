@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { fill, loadDocs, NAV } from "../../src/docs.js";
 
 const pages = loadDocs();
-const values = { BASE_URL: "https://heaven.example.com", DB_HOST: "db.example.com", PG_PORT: "5432", MONGO_PORT: "27017", REDIS_PORT: "6380", VERSION: "1.2.3", RELEASE: "Test" };
+const base = { BASE_URL: "https://heaven.example.com", DB_HOST: "db.example.com", PG_PORT: "5432", MONGO_PORT: "27017", REDIS_PORT: "6380", VERSION: "1.2.3", RELEASE: "Test" };
+const verified = { ...base, PG_TLS: "sslmode=verify-full", MONGO_TLS: "tls=true", VERIFIED: "yes" };
+const selfSigned = { ...base, PG_TLS: "sslmode=require", MONGO_TLS: "tls=true&tlsAllowInvalidCertificates=true", VERIFIED: "no" };
+const values = selfSigned;
 
 test("every page in the navigation has a title and a description", () => {
   assert.equal(pages.length, NAV.flatMap((s) => s.pages).length);
@@ -16,7 +19,7 @@ test("every page in the navigation has a title and a description", () => {
 });
 
 test("placeholders are all known, so nothing like {{X}} reaches readers", () => {
-  for (const p of pages) {
+  for (const values of [verified, selfSigned]) for (const p of pages) {
     for (const body of [fill(p.html, values, true), fill(p.markdown, values, false), fill(p.description, values, false)]) {
       assert.doesNotMatch(body, /\{\{[A-Z_]+\}\}/, `${p.slug}: unknown placeholder`);
     }
@@ -59,4 +62,27 @@ test("callouts render with their title", () => {
 test("values are escaped when filled into HTML", () => {
   assert.equal(fill("<a href='{{BASE_URL}}'>", { BASE_URL: `x"><script>` }, true), `<a href='x&quot;&gt;&lt;script&gt;'>`);
   assert.equal(fill("{{BASE_URL}}", { BASE_URL: "a&b" }, false), "a&b");
+});
+
+test("pages show the TLS settings for the server's certificate, and only those", () => {
+  for (const [vals, other] of [[verified, selfSigned], [selfSigned, verified]] as const) {
+    for (const p of pages) {
+      for (const body of [fill(p.html, vals, true), fill(p.markdown, vals, false)]) {
+        assert.doesNotMatch(body, /(<|&lt;)!-- (if|end)/, `${p.slug}: a conditional block was left in`);
+        if (vals === verified) {
+          assert.doesNotMatch(body, /no-verify|rejectUnauthorized: false|ssl_cert_reqs=None|--insecure|tlsAllowInvalidCertificates=true&|self-signed certificate\./,
+            `${p.slug}: self-signed advice on a server with a verified certificate`);
+        } else {
+          assert.doesNotMatch(body, /sslrootcert|verify-full/, `${p.slug}: verified-certificate advice on a self-signed server`);
+        }
+      }
+    }
+    // Both variants keep the page whole: headings and tabbed examples on every page.
+    const pg = pages.find((p) => p.slug === "postgresql")!;
+    const html = fill(pg.html, vals, true);
+    for (const id of ["connect", "orms", "creating-tables"]) assert.match(html, new RegExp(`id="${id}"`));
+    assert.equal(html.match(/id="connect"/g)!.length, 1);
+    assert.match(html, /data-tab="Node.js"|>Node.js</);
+    assert.notEqual(fill(pg.markdown, vals, false), fill(pg.markdown, other, false));
+  }
 });

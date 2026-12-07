@@ -1,4 +1,5 @@
 import pg from "pg";
+import { externalHost, tlsParams } from "../certificate.js";
 import { config } from "../config.js";
 import type { DatabaseRecord } from "../meta.js";
 import { guardClient, guardPool } from "../pg-errors.js";
@@ -15,6 +16,11 @@ const admin = guardPool(new pg.Pool({
   database: "postgres",
   max: 2,
 }), "postgres admin");
+
+/** Has PostgreSQL load its certificate files again (a renewed certificate). New connections get the new one. */
+export async function reloadPostgresTls(): Promise<void> {
+  await admin.query("SELECT pg_reload_conf()");
+}
 
 /** One small persistent pool per app database, connecting as the app's own user. */
 const probes = new Map<string, pg.Pool>();
@@ -124,7 +130,7 @@ export const postgresEngine: Engine = {
   connectionInfo(db, password) {
     const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(password)}`;
     return {
-      external: `postgresql://${auth}@${config.publicHost}:${config.publicPostgresPort}/${db.name}?sslmode=require`,
+      external: `postgresql://${auth}@${externalHost()}:${config.publicPostgresPort}/${db.name}?${tlsParams().postgres}`,
       internal: `postgresql://${auth}@postgres:5432/${db.name}`,
     };
   },

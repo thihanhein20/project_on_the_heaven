@@ -426,9 +426,22 @@ function renderConn() {
   const prefix = current.connection.keyPrefix;
   $("d-conn-note").hidden = !prefix;
   if (prefix) $("d-conn-note").innerHTML = `Every key must start with <code>${esc(prefix)}</code>, e.g. <code>${esc(prefix)}session:42</code>. Many clients can add it for you (ioredis: <code>keyPrefix</code>).`;
+  renderCertNote(current.connection.certificate);
   $("d-reveal").innerHTML = `<svg class="ic"><use href="#i-key"/></svg>${revealed ? "Hide passwords" : "Show passwords"}`;
   // Roles without "see passwords" get connection strings with the password left out.
   $("d-reveal").hidden = !!current.connection.passwordHidden;
+}
+
+/** Which TLS certificate apps on the internet get, and whether they can verify it. */
+function renderCertNote(cert) {
+  const note = $("d-cert-note");
+  note.hidden = !cert;
+  if (!cert) return;
+  const until = cert.expires ? new Date(cert.expires).toLocaleDateString() : "";
+  note.classList.toggle("is-verified", cert.kind === "public");
+  note.innerHTML = cert.kind === "public"
+    ? `<svg class="ic"><use href="#i-shield"/></svg><span><b>Verified certificate.</b> ${esc(cert.issuer)} for <code>${esc(cert.host)}</code>${until ? `, valid until ${esc(until)}` : ""}, renewed automatically. Apps check it with the settings already in the string.</span>`
+    : `<svg class="ic"><use href="#i-alert"/></svg><span><b>Encrypted, but not verifiable.</b> The certificate is Heaven's own, so apps can't check they reached this server. Point a domain at the server and set <code>DASHBOARD_DOMAIN</code> to get a verified one. <a href="/docs/databases#tls-certificates" target="_blank" rel="noopener">How</a></span>`;
 }
 
 async function loadChart() {
