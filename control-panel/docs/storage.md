@@ -74,7 +74,7 @@ The bucket key must stay on your server. When users upload files, send them to y
 
 ## Safety
 
-- Files that a browser could run as a page (HTML, SVG, XML and JavaScript) are always downloaded, never shown inline, so an uploaded file can't run scripts on the server's address.
+- Only images (PNG, JPEG, GIF, WebP, AVIF and similar), video, audio, fonts, PDF, plain text, CSV, Markdown and JSON open in the browser. Everything else, including HTML, SVG, every XML format (RSS, Atom...) and JavaScript, is always downloaded and can't run scripts, so an uploaded file can never act on the server's address. Images and the other types still work in `<img>`, `<video>` and links on your own sites.
 - Uploads are written to a temporary file and moved into place when complete, so a failed upload never leaves half a file.
 - Wrong keys are limited: after 30 failed attempts from one IP address in 15 minutes, requests from it get `429` for 15 minutes.
 - The maximum file size is set by the server owner (500 MB by default).

@@ -34,8 +34,17 @@ const bucketName = z
 
 const newKey = () => `hvn_${randomBytes(24).toString("base64url")}`;
 
-/** Files whose type a browser could execute as a page: never render them inline on our origin. */
-const ACTIVE_TYPES = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript)/;
+/**
+ * Files are served from the dashboard's own address, so a file that runs script in the browser would run as
+ * the logged-in user. Only these types, which browsers never run as a page, open in the browser; everything
+ * else (HTML, SVG, every XML format, scripts, unknown types) is a download, and gets a sandbox too.
+ */
+const INLINE_TYPES = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon",
+  "image/apng", "image/heic", "image/heif", "image/tiff",
+  "application/pdf", "text/plain", "text/csv", "text/markdown", "application/json",
+]);
+const showsInBrowser = (type: string) => INLINE_TYPES.has(type) || /^(video|audio|font)\/[\w.+-]+$/.test(type);
 
 function baseUrl(req: FastifyRequest): string {
   return `${req.protocol}://${req.host}`;
@@ -208,13 +217,14 @@ export async function registerStorageRoutes(app: FastifyInstance) {
       const info = await statFile(bucket, rel);
 
       const q = req.query as Record<string, string | undefined>;
-      const active = ACTIVE_TYPES.test(info.contentType);
-      const disposition = q.download || active ? "attachment" : "inline";
+      const inline = showsInBrowser(info.contentType);
+      const disposition = q.download || !inline ? "attachment" : "inline";
       reply.header("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(info.name)}`);
       reply.header("Cache-Control", b.public ? "public, max-age=300" : "private, no-cache");
       reply.header("Access-Control-Allow-Origin", "*");
       reply.header("Cross-Origin-Resource-Policy", "cross-origin");
-      if (active) reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+      // No scripts or plugins in anything served here. PDFs are left out: browsers can't show a sandboxed PDF.
+      if (info.contentType !== "application/pdf") reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
       return reply.sendFile(rel, bucketDir(bucket), { dotfiles: "allow", cacheControl: false });
     });
 

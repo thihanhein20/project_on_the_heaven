@@ -8,6 +8,7 @@ import { ensureFirstSuperAdmin, migrateAccounts } from "./accounts.js";
 import { migrateActivity, record, setActivityLogger } from "./activity.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { closeAppClients, migrateApps } from "./appdata.js";
+import { crossSiteCookieRequest } from "./auth.js";
 import { registerAuthRoutes } from "./auth-routes.js";
 import { registerDocsRoutes } from "./docs.js";
 import { config } from "./config.js";
@@ -55,6 +56,14 @@ app.addHook("onSend", async (req, reply) => {
 });
 
 await app.register(cookie);
+// Only the dashboard's own pages may change things with the login cookie (see crossSiteCookieRequest).
+app.addHook("onRequest", async (req, reply) => {
+  if ((req.url.startsWith("/api/") || req.url.startsWith("/storage/")) && crossSiteCookieRequest(req)) {
+    await record({ kind: "auth.cross_site_blocked", level: "warn", ip: req.ip,
+      message: `Blocked a ${req.method} to ${req.url.split("?")[0].slice(0, 120)} sent from another page (${String(req.headers.origin ?? req.headers["sec-fetch-site"]).slice(0, 100)})` });
+    return reply.code(403).send({ error: "Blocked: this request came from another page. Use the Heaven dashboard itself." });
+  }
+});
 await app.register(fastifyStatic, {
   root: join(dirname(fileURLToPath(import.meta.url)), "..", "public"),
 });

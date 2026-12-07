@@ -101,6 +101,25 @@ describe("authentication", () => {
     assert.equal(r.headers.get("x-frame-options"), "DENY");
     assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   });
+
+  test("only the dashboard's own pages can change things with the login cookie", async () => {
+    const ok = await call("POST", "/api/login", { json: { email: ADMIN_EMAIL, password: PASSWORD } });
+    const Cookie = (ok.headers.get("set-cookie") ?? "").split(";")[0];
+    const b = `ci-csrf-${RUN}`;
+    const make = (headers: Record<string, string>) =>
+      call("POST", "/api/buckets", { json: { name: b, public: false }, headers: { Cookie, ...headers } });
+    // A page on a sibling subdomain (blog.example.com next to heaven.example.com) gets the cookie sent along.
+    for (const headers of [{ "Sec-Fetch-Site": "same-site" }, { "Sec-Fetch-Site": "cross-site" }, { Origin: "https://blog.example.com" }, { Origin: "null" }]) {
+      const r = await make(headers);
+      assert.equal(r.status, 403, JSON.stringify(headers));
+      assert.match(r.body.error, /another page/);
+    }
+    // Reading is unaffected, and so are the dashboard itself, scripts and apps (no browser headers), and keys.
+    assert.equal((await call("GET", "/api/buckets", { headers: { Cookie, "Sec-Fetch-Site": "cross-site" } })).status, 200);
+    assert.equal((await make({ "Sec-Fetch-Site": "same-origin", Origin: BASE })).status, 201);
+    assert.equal((await call("POST", `/api/buckets/${b}/rotate-key`, { headers: { Cookie } })).status, 200);
+    assert.equal((await call("DELETE", `/api/buckets/${b}`, { json: { confirm: b }, headers: { ...ADMIN, Origin: "https://elsewhere.example" } })).status, 200);
+  });
 });
 
 describe("PostgreSQL database lifecycle", () => {
@@ -551,11 +570,18 @@ describe("file storage", () => {
     assert.equal((await call("DELETE", `/storage/${bucket}/images?recursive=true`, { headers: auth() })).status, 200);
   });
 
-  test("HTML uploads are served as sandboxed downloads", async () => {
-    await call("PUT", `/storage/${bucket}/page.html`, { headers: auth(), raw: "<script>alert(1)</script>" });
-    const r = await call("GET", `/storage/${bucket}/page.html`, { headers: auth() });
-    assert.match(r.headers.get("content-disposition") ?? "", /^attachment/);
-    assert.match(r.headers.get("content-security-policy") ?? "", /sandbox/);
+  test("only safe types open in the browser; HTML, SVG, every XML format and scripts are sandboxed downloads", async () => {
+    const xml = `<?xml version="1.0"?><x xmlns:h="http://www.w3.org/1999/xhtml"><h:script>alert(1)</h:script></x>`;
+    const served = async (file: string, body: string) => {
+      await call("PUT", `/storage/${bucket}/${file}`, { headers: auth(), raw: body });
+      const r = await call("GET", `/storage/${bucket}/${file}`, { headers: auth() });
+      return { disposition: (r.headers.get("content-disposition") ?? "").split(";")[0], sandbox: /sandbox/.test(r.headers.get("content-security-policy") ?? "") };
+    };
+    for (const file of ["page.html", "page.xhtml", "logo.svg", "feed.rss", "feed.atom", "data.rdf", "style.xslt", "app.js", "unknown.bin"]) {
+      assert.deepEqual(await served(file, file.endsWith(".html") ? "<script>alert(1)</script>" : xml), { disposition: "attachment", sandbox: true }, file);
+    }
+    for (const file of ["photo.png", "notes.txt", "data.json"]) assert.deepEqual(await served(file, "x"), { disposition: "inline", sandbox: true }, file);
+    assert.deepEqual(await served("doc.pdf", "%PDF-1.4"), { disposition: "inline", sandbox: false }); // browsers can't show a sandboxed PDF
   });
 
   test("rotating the key revokes the old one", async () => {

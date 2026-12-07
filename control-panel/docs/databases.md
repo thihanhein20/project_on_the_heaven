@@ -42,7 +42,12 @@ redis://blog_user:PASSWORD@redis:6379
 
 ## TLS and the self-signed certificate
 
-Connections from the internet are encrypted with TLS. The certificate is made by the Heaven server itself, not by a public certificate authority, so drivers that verify certificates by default need one setting to accept it:
+Connections from the internet must use TLS: PostgreSQL, MongoDB and Redis all refuse unencrypted ones. The
+"from the internet" connection strings already ask for it (`sslmode=require`, `tls=true`, `rediss://`). Apps on the
+Heaven server itself can use the "from the same server" strings without TLS, because that traffic never leaves the
+machine.
+
+The certificate is made by the Heaven server itself, not by a public certificate authority, so drivers that verify certificates by default need one setting to accept it:
 
 | Driver | Setting |
 |---|---|
