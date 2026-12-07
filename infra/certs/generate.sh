@@ -70,8 +70,13 @@ put() {
 
 # install <certificate chain> <key> <kind> <issuer name> <host>
 install_cert() {
+  # Postgres (alpine image) runs as uid 70, MongoDB and Redis as uid 999; each needs its own copy of the key,
+  # in a folder only that database can open.
   mkdir -p /certs/pg /certs/mongo /certs/redis
-  # Postgres (alpine image) runs as uid 70, MongoDB and Redis as uid 999; each needs its own copy of the key.
+  chown 70:70 /certs/pg
+  chown 999:999 /certs/mongo
+  chown 999:1000 /certs/redis
+  chmod 700 /certs/pg /certs/mongo /certs/redis
   put "$1" /certs/pg/server.crt 70:70
   put "$2" /certs/pg/server.key 70:70
   cat "$2" "$1" > /certs/mongo/mongo.pem.tmp
