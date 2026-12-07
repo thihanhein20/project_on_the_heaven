@@ -23,7 +23,7 @@ Ask for one database per app and purpose (for example `shop` and `shop_cache`), 
 
 1. **Secrets live in environment variables.** Read connection strings and bucket keys from the environment. Never write them into source code, tests, logs, commits or client-side code.
 2. **The bucket key is server-only.** It allows uploading and deleting. Never send it to a browser or a mobile app. If users upload files, send them to your own backend first, which forwards them to Heaven.
-3. **Accept the self-signed certificate for databases.** Use the TLS option your driver needs (the driver pages list them). Do not turn TLS off.
+3. **Keep TLS on for databases.** Use the TLS option your driver needs, if any (the driver pages list them). Do not turn TLS off.
 4. **Redis keys must start with the prefix.** A Redis user can only touch keys that start with its database name and a colon, for example `cache:`. `SCAN`, `KEYS`, `FLUSHALL`, `INFO`, `SELECT` and admin commands are not allowed. Keep track of your own keys in a set if you need to list them. See [Redis](redis.md).
 5. **Store file paths, not URLs.** Save the `path` returned by an upload (`avatars/42.png`). Build a public URL or ask for a temporary link when you need to show the file.
 6. **Private by default.** A private bucket needs the key or a signed link to download. Use [signed links](storage-api.md#create-a-temporary-link) to show private files to users.
@@ -45,8 +45,14 @@ Ask for one database per app and purpose (for example `shop` and `shop_cache`), 
 ```text
 This app uses Heaven ({{BASE_URL}}) for its database and file storage.
 Docs: {{BASE_URL}}/llms.txt
+<!-- if verified -->
+- Database: env DATABASE_URL (PostgreSQL, TLS with a verified certificate, sslmode=verify-full).
+  node-postgres/Drizzle/pgx: use as is. psql/psycopg: add sslrootcert=system.
+<!-- end -->
+<!-- if not verified -->
 - Database: env DATABASE_URL (PostgreSQL, TLS with a self-signed certificate).
   node-postgres: replace sslmode=require with sslmode=no-verify. psql/psycopg/Prisma: use as is.
+<!-- end -->
 - Files: env HEAVEN_URL, HEAVEN_BUCKET, HEAVEN_KEY (server-side only, never in client code).
   Upload: PUT {HEAVEN_URL}/storage/{HEAVEN_BUCKET}/{path} with "Authorization: Bearer {HEAVEN_KEY}".
   Save the returned "path" in the database. Show private files with POST /storage/{bucket}/sign.

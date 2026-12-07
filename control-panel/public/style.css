@@ -164,6 +164,9 @@ button.block { width: 100%; }
 .icon-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); border-color: transparent; }
 .field-label { display: block; font-size: 13px; font-weight: 600; color: var(--text-2); margin: 14px 0 6px; }
 .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.cert-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; }
+.cert-note .ic { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--warn-icon); }
+.cert-note.is-verified .ic { color: var(--ok); }
 .check { display: inline-flex; align-items: flex-start; gap: 10px; font-size: 14px; cursor: pointer; }
 .check input { width: 17px; height: 17px; min-height: 0; padding: 0; margin: 2px 0 0; accent-color: var(--accent); box-shadow: none; }
 .toggle-row { display: flex; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); margin-top: 14px; width: 100%; }

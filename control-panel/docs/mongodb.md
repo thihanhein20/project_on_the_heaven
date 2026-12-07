@@ -3,10 +3,15 @@
 Connect to a Heaven MongoDB database from Node.js, Python, Go or mongosh. The connection string looks like this:
 
 ```text
-mongodb://blog_user:PASSWORD@{{DB_HOST}}:{{MONGO_PORT}}/blog?authSource=blog&tls=true&tlsAllowInvalidCertificates=true
+mongodb://blog_user:PASSWORD@{{DB_HOST}}:{{MONGO_PORT}}/blog?authSource=blog&{{MONGO_TLS}}
 ```
 
+<!-- if verified -->
+The string already contains everything the driver needs: the database name, where the user is stored (`authSource`) and TLS. The server's certificate is a verified one for `{{DB_HOST}}`, which drivers check on their own. Use the string as it is.
+<!-- end -->
+<!-- if not verified -->
 The string already contains everything the driver needs: the database name, where the user is stored (`authSource`) and TLS options for Heaven's self-signed certificate. Use it as it is.
+<!-- end -->
 
 > [!IMPORTANT]
 > Heaven's MongoDB accepts TLS connections only, from the internet and from the same server. Keep `tls=true` in the string: without it the server closes the connection and the driver reports a server selection timeout or `connection closed`.

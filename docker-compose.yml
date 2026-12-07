@@ -15,17 +15,35 @@ x-logging: &logging
     max-file: "${LOG_MAX_FILES:-3}"
 
 services:
+  # The databases' TLS certificate: Caddy's Let's Encrypt one for DASHBOARD_DOMAIN when there is one,
+  # otherwise self-signed (infra/certs/generate.sh). Runs once before the databases start.
   certs:
     logging: *logging
     # Reuses the MongoDB image because it already ships openssl.
     image: mongo:8
     entrypoint: ["/bin/sh", "/generate.sh"]
-    environment:
+    environment: &certs_env
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
-    volumes:
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:-localhost}
+      CERT_CHECK_SECONDS: ${CERT_CHECK_SECONDS:-600}
+    volumes: &certs_volumes
       - ./infra/certs/generate.sh:/generate.sh:ro
       - certs:/certs
+      - caddy_data:/caddy-data:ro
+      - cert_status:/status
     restart: "no"
+
+  # Copies each certificate Caddy renews to the databases; the dashboard then has them load it (no restart).
+  certs-watch:
+    logging: *logging
+    image: mongo:8
+    entrypoint: ["/bin/sh", "/generate.sh", "--watch"]
+    environment: *certs_env
+    volumes: *certs_volumes
+    restart: unless-stopped
+    depends_on:
+      certs:
+        condition: service_completed_successfully
 
   postgres:
     logging: *logging
@@ -97,7 +115,8 @@ services:
     ports:
       - "${MONGO_BIND:-127.0.0.1}:${PUBLIC_MONGO_PORT:-27017}:27017"
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--tls", "--tlsCAFile", "/certs/mongo/ca.crt", "--tlsAllowInvalidHostnames", "--eval", "db.adminCommand('ping').ok"]
+      # Asks the server itself, so there is nothing to verify (the certificate may be a public one or self-signed).
+      test: ["CMD", "mongosh", "--quiet", "--tls", "--tlsAllowInvalidCertificates", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -139,6 +158,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      certs-watch:
+        condition: service_started
     environment:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@heaven.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set in .env}
@@ -165,6 +186,8 @@ services:
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
     volumes:
       - files:/data/files
+      # Which certificate the databases use (not the keys): for connection strings and loading renewals.
+      - cert_status:/certstatus:ro
     ports:
       # Only on the server itself; reach it through Caddy (HTTPS) or an SSH tunnel.
       - "127.0.0.1:8080:8080"
@@ -193,6 +216,7 @@ volumes:
   redisdata:
   files:
   certs:
+  cert_status:
   caddy_data:
   caddy_config:
 

@@ -24,8 +24,8 @@ Every database has two connection strings. Both are shown on its page in the das
 From the internet:
 
 ```text
-postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require
-mongodb://blog_user:PASSWORD@{{DB_HOST}}:{{MONGO_PORT}}/blog?authSource=blog&tls=true&tlsAllowInvalidCertificates=true
+postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?{{PG_TLS}}
+mongodb://blog_user:PASSWORD@{{DB_HOST}}:{{MONGO_PORT}}/blog?authSource=blog&{{MONGO_TLS}}
 rediss://blog_user:PASSWORD@{{DB_HOST}}:{{REDIS_PORT}}
 ```
 
@@ -40,14 +40,44 @@ redis://blog_user:PASSWORD@redis:6379
 > [!NOTE]
 > Passwords are random and safe in URLs. If you build a connection string by hand, URL-encode the user and password.
 
-## TLS and the self-signed certificate
+## TLS certificates
 
 Connections from the internet must use TLS: PostgreSQL, MongoDB and Redis all refuse unencrypted ones. The
-"from the internet" connection strings already ask for it (`sslmode=require`, `tls=true`, `rediss://`). Apps on the
+"from the internet" connection strings already ask for it (`{{PG_TLS}}`, `tls=true`, `rediss://`). Apps on the
 Heaven server itself can use the "from the same server" strings without TLS, because that traffic never leaves the
 machine.
 
-The certificate is made by the Heaven server itself, not by a public certificate authority, so drivers that verify certificates by default need one setting to accept it:
+Which certificate the databases present depends on the server, and the dashboard shows it under the connection strings:
+
+| Server | Certificate | Apps can verify it |
+|---|---|---|
+| Has a domain (`DASHBOARD_DOMAIN` in `.env`) | The dashboard's free Let's Encrypt certificate, renewed automatically | Yes, like any website |
+| No domain | Self-signed, made by the server | No, they can only encrypt |
+
+The databases use the dashboard's certificate as soon as Caddy has one: a renewal reaches PostgreSQL, MongoDB and
+Redis within about ten minutes, without a restart and without dropping connections. The domain must point straight
+at the server (a DNS-only record, not through a proxy such as Cloudflare's), because apps connect to the databases
+with that name.
+
+<!-- if verified -->
+This server's databases use a verified certificate for `{{DB_HOST}}`. Connect with that name, not the IP address:
+the certificate names the domain. Most drivers verify it with the connection string as it is:
+
+| Driver | Setting |
+|---|---|
+| node-postgres (`pg`), Drizzle, Prisma with `@prisma/adapter-pg`, Go pgx | Nothing |
+| psql, psycopg, SQLAlchemy and other libpq clients | Add `&sslrootcert=system` (libpq 16 or newer), so they check against the system's trusted authorities |
+| MongoDB drivers, Mongoose, mongosh | Nothing |
+| node-redis, ioredis, redis-py | Nothing |
+| redis-cli | `--tls` |
+
+> [!NOTE]
+> The "from the same server" MongoDB string keeps `tlsAllowInvalidCertificates=true`: inside the server the
+> database is called `mongo`, a name the certificate doesn't have.
+<!-- end -->
+<!-- if not verified -->
+This server's databases use a self-signed certificate, so drivers that verify certificates by default need one
+setting to accept it:
 
 | Driver | Setting |
 |---|---|
@@ -58,6 +88,11 @@ The certificate is made by the Heaven server itself, not by a public certificate
 | ioredis | `tls: { rejectUnauthorized: false }` |
 | redis-py | `ssl_cert_reqs=None` |
 | redis-cli | `--tls --insecure` |
+
+To get a verified certificate: point a domain's DNS A record at the server, set `DASHBOARD_DOMAIN` to it in `.env`
+and deploy. Caddy gets the certificate, the databases switch to it, and the connection strings change to verify it.
+Apps already connected keep working.
+<!-- end -->
 
 ## From the same server
 

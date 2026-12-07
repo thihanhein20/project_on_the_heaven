@@ -14,11 +14,36 @@ Connect an app to a Heaven database and store a file, in five minutes. You need 
 
 ```bash
 # .env (never commit this file)
-DATABASE_URL="postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require"
+DATABASE_URL="postgresql://blog_user:PASSWORD@{{DB_HOST}}:{{PG_PORT}}/blog?{{PG_TLS}}"
 ```
 
 ## 3. Connect
 
+<!-- if verified -->
+```js tab="Node.js"
+import pg from "pg";
+
+// The database has a verified certificate, and sslmode=verify-full checks it.
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+const { rows } = await pool.query("select now() as time");
+console.log(rows[0].time);
+```
+
+```python tab="Python"
+import os
+import psycopg  # pip install "psycopg[binary]"
+
+# libpq clients check the certificate against the system's trusted authorities with sslrootcert=system.
+with psycopg.connect(os.environ["DATABASE_URL"], sslrootcert="system") as conn:
+    print(conn.execute("select now()").fetchone()[0])
+```
+
+```bash tab="psql"
+psql "$DATABASE_URL&sslrootcert=system" -c "select now()"
+```
+<!-- end -->
+<!-- if not verified -->
 ```js tab="Node.js"
 import pg from "pg";
 
@@ -41,6 +66,7 @@ with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
 ```bash tab="psql"
 psql "$DATABASE_URL" -c "select now()"
 ```
+<!-- end -->
 
 MongoDB and Redis work the same way. See [MongoDB](mongodb.md) and [Redis](redis.md).
 

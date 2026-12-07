@@ -77,25 +77,24 @@ Each database's page shows two connection strings:
 | **From the internet** | Your app runs somewhere else (another droplet, Vercel, your laptop). Needs `POSTGRES_BIND`/`MONGO_BIND=0.0.0.0` and a firewall. |
 | **From the same server** | Your app runs on the same droplet in Docker and joins the `heaven_net` network. Fastest and nothing is exposed. |
 
-Put the string in your app's `.env` and use any normal driver:
+Put the string in your app's `.env` and use any normal driver. With a domain (`DASHBOARD_DOMAIN`), the databases use
+the dashboard's Let's Encrypt certificate and the strings verify it (`sslmode=verify-full`), so drivers need no TLS
+options:
 
 ```js
-// PostgreSQL (node-postgres). The server's certificate is self-signed (encrypted, not CA-verified).
-// node-postgres treats sslmode=require as "verify the certificate", so use sslmode=no-verify.
+// PostgreSQL (node-postgres). psql/psycopg: add sslrootcert=system to check against the system's authorities.
 import pg from "pg";
-const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL.replace("sslmode=require", "sslmode=no-verify"),
-});
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 await pool.query("select now()");
 ```
 
 ```js
 // Redis (node-redis). Every key must start with the database's prefix, e.g. "app_cache:"
 import { createClient } from "redis";
-const redis = createClient({ url: process.env.REDIS_URL, socket: { rejectUnauthorized: false } });
+const redis = createClient({ url: process.env.REDIS_URL });
 await redis.connect();
 await redis.set("app_cache:session:42", "token", { EX: 3600 });
-// ioredis can add the prefix for you: new Redis(process.env.REDIS_URL, { keyPrefix: "app_cache:", tls: { rejectUnauthorized: false } })
+// ioredis can add the prefix for you: new Redis(process.env.REDIS_URL, { keyPrefix: "app_cache:" })
 ```
 
 ```js
@@ -104,6 +103,10 @@ import { MongoClient } from "mongodb";
 const client = await MongoClient.connect(process.env.MONGO_URL);
 await client.db().collection("posts").insertOne({ title: "hello" });
 ```
+
+Without a domain the certificate is self-signed: connections are encrypted but drivers can't verify them, so
+node-postgres needs `sslmode=no-verify` and Redis clients `rejectUnauthorized: false`. The docs at `/docs` show the
+settings for your server's certificate.
 
 An app on the same droplet joins the network in its own `docker-compose.yml`:
 
@@ -229,15 +232,16 @@ test cases: a storage path that Heaven accepts can never leave its bucket, and t
 early, never flickers and never stays silent. CI checks the proofs and runs the real TypeScript against
 thousands of cases generated from the proven versions. See **[proofs/README.md](proofs/README.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.22.1 · Cumulus**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.23.0 · Dewpoint**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | All services: `certs` (one-time TLS cert), `postgres`, `mongo`, `redis`, `panel`, `caddy` |
+| `docker-compose.yml` | All services: `certs` and `certs-watch` (the databases' TLS certificate), `postgres`, `mongo`, `redis`, `panel`, `caddy` |
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
+| `infra/certs/generate.sh` | Gives the databases Caddy's Let's Encrypt certificate (or a self-signed one) and copies each renewal |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |
 | `control-panel/src/storage*.ts` | File storage: safe path handling, upload/download, signed links, bucket API |
 | `control-panel/src/explorer.ts`, `mongo-shell.ts`, `redis-shell.ts` | Schema reading, query console, mongosh-style and redis-cli-style parsers |

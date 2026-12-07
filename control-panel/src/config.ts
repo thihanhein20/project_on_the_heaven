@@ -55,6 +55,8 @@ export const config = {
   publicPostgresPort: int("PUBLIC_POSTGRES_PORT", 5432),
   publicMongoPort: int("PUBLIC_MONGO_PORT", 27017),
   publicRedisPort: int("PUBLIC_REDIS_PORT", 6380),
+  /** Which certificate the databases use (written by infra/certs/generate.sh); missing outside Docker. */
+  certStatusFile: process.env.CERT_STATUS_FILE ?? "/certstatus/info",
 
   storage: {
     /** Where bucket folders live on disk (a Docker volume in production). */

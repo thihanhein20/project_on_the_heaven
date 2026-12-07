@@ -1,4 +1,5 @@
 import { createClient } from "redis";
+import { externalHost } from "../certificate.js";
 import { config } from "../config.js";
 import type { DatabaseRecord } from "../meta.js";
 import type { Engine } from "./types.js";
@@ -50,6 +51,13 @@ async function admin(): Promise<Client> {
 
 /** Admin connection for the explorer (key listing). */
 export const redisAdmin = admin;
+
+/** Has Redis load its certificate files again (a renewed certificate); setting the same paths reloads them. */
+export async function reloadRedisTls(): Promise<void> {
+  const c = await admin();
+  await c.sendCommand(["CONFIG", "SET", "tls-cert-file", "/certs/redis/server.crt", "tls-key-file", "/certs/redis/server.key",
+    "tls-ca-cert-file", "/certs/redis/ca.crt"]);
+}
 
 /** A short-lived connection as the app's own user (console, previews). */
 export async function userClient(db: DatabaseRecord, password: string, timeoutMs = 10_000): Promise<Client> {
@@ -148,7 +156,7 @@ export const redisEngine: Engine = {
   connectionInfo(db, password) {
     const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(password)}`;
     return {
-      external: `rediss://${auth}@${config.publicHost}:${config.publicRedisPort}`,
+      external: `rediss://${auth}@${externalHost()}:${config.publicRedisPort}`,
       internal: `redis://${auth}@redis:6379`,
       keyPrefix: keyPrefix(db.name),
     };

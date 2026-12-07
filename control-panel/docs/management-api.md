@@ -74,9 +74,10 @@ Response `201`:
   "paused": false,
   "pausedAt": null,
   "connection": {
-    "external": "postgresql://blog_user:...@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require",
+    "external": "postgresql://blog_user:...@{{DB_HOST}}:{{PG_PORT}}/blog?{{PG_TLS}}",
     "internal": "postgresql://blog_user:...@postgres:5432/blog",
-    "passwordHidden": false
+    "passwordHidden": false,
+    "certificate": { "kind": "public", "issuer": "Let's Encrypt", "host": "{{DB_HOST}}", "expires": "2027-03-01T08:00:00Z" }
   }
 }
 ```
@@ -85,6 +86,11 @@ Response `201`:
 string) or `"app"` for one that holds an [App Data](app-data.md) app's data (apps reach it with the app's URL and
 keys). For `"app"`, `app` is `{"id": "...", "name": "expenses"}`; otherwise it is `null`. The dashboard shows this as
 a **Direct** or **App** label on each database.
+
+`connection.certificate` is the TLS certificate the database presents to apps on the internet: `kind` is
+`"public"` (a verified certificate, which `external` asks drivers to check), `"self-signed"`, or `"local"` (Caddy's
+own authority, on a server without a domain); `host` is the name on it and `expires` when it ends. It is `null`
+while Heaven doesn't know yet. See [Databases](databases.md#tls-certificates).
 
 `paused` is `true` while the database is paused, and `pausedAt` says since when. While it is paused, its query
 console, `check` and `rotate-password` answer `409`, and Heaven doesn't check it, so it never shows as down. Pausing

@@ -9,6 +9,8 @@ import { migrateActivity, record, setActivityLogger } from "./activity.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { closeAppClients, migrateApps } from "./appdata.js";
 import { crossSiteCookieRequest } from "./auth.js";
+import { readCertificate, startCertMonitor } from "./cert-monitor.js";
+import { setDbCertificate } from "./certificate.js";
 import { registerAuthRoutes } from "./auth-routes.js";
 import { registerDocsRoutes } from "./docs.js";
 import { config } from "./config.js";
@@ -96,6 +98,9 @@ for (let attempt = 1; ; attempt++) {
 }
 
 await loadHealth();
+// Connection strings depend on the databases' certificate: know it before the first request.
+setDbCertificate(await readCertificate());
+const stopCertMonitor = startCertMonitor(app.log);
 const stopMonitor = startMonitor(app.log);
 const stopSystemMonitor = startSystemMonitor(app.log);
 const stopCpuMonitor = startCpuMonitor(app.log);
@@ -108,6 +113,7 @@ const shutdown = async () => {
   stopSystemMonitor();
   stopCpuMonitor();
   stopLinkSweeper();
+  stopCertMonitor();
   await app.close();
   await closeAppClients();
   await closeEngines();

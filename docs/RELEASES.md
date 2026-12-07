@@ -15,6 +15,20 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.23.0 · Dewpoint
+
+**Databases use the dashboard's Let's Encrypt certificate, so apps can verify them.**
+
+- On a server with a domain (`DASHBOARD_DOMAIN`), PostgreSQL, MongoDB and Redis present the same free certificate
+  that Caddy gets for the dashboard. Each renewal reaches them within about ten minutes, without a restart and without
+  dropping connections (a new `certs-watch` service copies it; the dashboard has each database load it).
+- The "from the internet" connection strings then verify it: `sslmode=verify-full` for PostgreSQL, no
+  `tlsAllowInvalidCertificates` for MongoDB, and they use the domain as the host. Strings apps already use keep working.
+- The database page says which certificate apps get and until when, and the docs show the settings for this server's
+  certificate. Activity notes each switch.
+- Servers without a domain keep a self-signed certificate. It now names the server in `subjectAltName` (made again
+  once), which clients such as Go require.
+
 ## v0.22.1 · Cumulus
 
 **Security fixes from a review of the whole codebase.**

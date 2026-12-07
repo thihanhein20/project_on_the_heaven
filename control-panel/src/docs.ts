@@ -24,6 +24,7 @@ import swift from "highlight.js/lib/languages/swift";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
 import { Marked, type Tokens } from "marked";
+import { externalHost, tlsParams, verifiable } from "./certificate.js";
 import { config } from "./config.js";
 import { release } from "./release.js";
 
@@ -132,7 +133,11 @@ export function loadDocs(dir = DOCS_DIR): DocPage[] {
 export function docValues(req: FastifyRequest): Record<string, string> {
   return {
     BASE_URL: `${req.protocol}://${req.host}`,
-    DB_HOST: config.publicHost,
+    DB_HOST: externalHost(),
+    // The TLS part of the connection strings, as the dashboard gives them out.
+    PG_TLS: tlsParams().postgres,
+    MONGO_TLS: tlsParams().mongo,
+    VERIFIED: verifiable() ? "yes" : "no",
     PG_PORT: String(config.publicPostgresPort),
     MONGO_PORT: String(config.publicMongoPort),
     REDIS_PORT: String(config.publicRedisPort),
@@ -141,8 +146,15 @@ export function docValues(req: FastifyRequest): Record<string, string> {
   };
 }
 
+/**
+ * Parts that depend on the databases' certificate: `<!-- if verified -->` (apps can verify it, a public
+ * certificate) or `<!-- if not verified -->` (self-signed), each closed by `<!-- end -->`, on lines of their own.
+ * Inside a code block the rendered page has them HTML-escaped (`&lt;!--`), so both forms are matched.
+ */
+const CONDITIONAL = /(?:<|&lt;)!-- if (not )?verified --(?:>|&gt;)\n?([\s\S]*?)(?:<|&lt;)!-- end --(?:>|&gt;)\n?/g;
+
 export function fill(text: string, values: Record<string, string>, html: boolean): string {
-  return text.replace(/\{\{([A-Z_]+)\}\}/g, (m, key: string) => (key in values ? (html ? esc(values[key]) : values[key]) : m));
+  return text.replace(CONDITIONAL, (_m, not: string | undefined, body: string) => ((values.VERIFIED === "yes") !== !!not ? body : "")).replace(/\{\{([A-Z_]+)\}\}/g, (m, key: string) => (key in values ? (html ? esc(values[key]) : values[key]) : m));
 }
 
 // ---------------- the HTML page ----------------

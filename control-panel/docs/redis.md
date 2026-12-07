@@ -6,10 +6,57 @@ A Heaven Redis database is a private key space on a shared Redis 8 server. Its u
 rediss://cache_user:PASSWORD@{{DB_HOST}}:{{REDIS_PORT}}
 ```
 
-`rediss://` (two s) means TLS. Heaven's certificate is self-signed, so tell the client not to verify it.
+`rediss://` (two s) means TLS.
+<!-- if verified -->
+The server's certificate is a verified one for `{{DB_HOST}}`, so clients check it with no extra settings.
+<!-- end -->
+<!-- if not verified -->
+Heaven's certificate is self-signed, so tell the client not to verify it.
+<!-- end -->
 
 ## Connect
 
+<!-- if verified -->
+```js tab="node-redis"
+// npm install redis
+import { createClient } from "redis";
+
+const redis = createClient({ url: process.env.REDIS_URL });
+redis.on("error", (err) => console.error("Redis error", err));
+await redis.connect();
+
+await redis.set("cache:session:42", "token", { EX: 3600 }); // the prefix is part of the key
+const token = await redis.get("cache:session:42");
+```
+
+```js tab="ioredis"
+// npm install ioredis
+import Redis from "ioredis";
+
+const redis = new Redis(process.env.REDIS_URL, {
+  keyPrefix: "cache:",          // added to every key for you
+  enableReadyCheck: false,      // the ready check runs INFO, which is not allowed
+});
+
+await redis.set("session:42", "token", "EX", 3600); // stored as "cache:session:42"
+```
+
+```python tab="Python"
+# pip install redis
+import os
+import redis
+
+r = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+
+r.set("cache:session:42", "token", ex=3600)
+token = r.get("cache:session:42")
+```
+
+```bash tab="redis-cli"
+redis-cli --tls -u "$REDIS_URL" SET cache:hello world
+```
+<!-- end -->
+<!-- if not verified -->
 ```js tab="node-redis"
 // npm install redis
 import { createClient } from "redis";
@@ -52,6 +99,7 @@ token = r.get("cache:session:42")
 ```bash tab="redis-cli"
 redis-cli --tls --insecure -u "$REDIS_URL" SET cache:hello world
 ```
+<!-- end -->
 
 ## The key prefix
 

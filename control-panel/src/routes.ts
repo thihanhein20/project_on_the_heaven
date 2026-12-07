@@ -3,6 +3,7 @@ import { z } from "zod";
 import { can, canBucket, canDatabase, grantToRole, isSuperAdmin, type Permission } from "./accounts.js";
 import { lastActivity, listActivity, record } from "./activity.js";
 import { actorOf, forbidden, need, requireAuth } from "./auth.js";
+import { dbCertificate } from "./certificate.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
 import { appsByDatabase, appUsingDatabase, listAppUsers } from "./appdata.js";
@@ -60,7 +61,13 @@ function publicView(db: DatabaseRecord, app: { id: string; name: string } | null
 /** Connection strings, with the password left out for roles that may not see it. */
 function connectionFor(req: FastifyRequest, db: DatabaseRecord, password: string) {
   const show = canDatabase(req.principal!, "databases.credentials", db.id);
-  return { ...engines[db.engine].connectionInfo(db, show ? password : "********"), passwordHidden: !show };
+  const cert = dbCertificate();
+  return {
+    ...engines[db.engine].connectionInfo(db, show ? password : "********"),
+    passwordHidden: !show,
+    // Which TLS certificate the database presents (null when unknown, e.g. outside Docker).
+    certificate: cert && { kind: cert.kind, issuer: cert.issuer, host: cert.host, expires: cert.expires },
+  };
 }
 
 /**
