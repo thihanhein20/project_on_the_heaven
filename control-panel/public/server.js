@@ -1,9 +1,9 @@
 // Server page (disk, memory, space used), Activity page and the warning banner.
-import { $, api, esc, fmtBytes, setSystemStatus, statTile, toast } from "./common.js";
+import { $, api, esc, fmtBytes, setSystemStatus, statTile, tileState, toast } from "./common.js";
 
 const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" })[e] ?? e;
 const LEVEL_CLASS = { ok: "", warn: "slow", critical: "down" };
-const levelBadge = (level) => `<span class="status ${LEVEL_CLASS[level] || "up"}">${{ ok: "Normal", warn: "High", critical: "Nearly full" }[level] ?? "Normal"}</span>`;
+const levelBadge = (level) => tileState(LEVEL_CLASS[level] || "up", { ok: "Normal", warn: "High", critical: "Critical" }[level] ?? "Normal");
 
 export function ago(date) {
   if (!date) return "never";
@@ -165,7 +165,7 @@ function renderServer(sys) {
     const steal = c.steal5m >= 5 ? ` · ${Math.round(c.steal5m)}% steal` : "";
     const sub = `<span title="Average over the last 5 minutes. Load average (1, 5, 15 minutes): ${c.load.map((v) => v.toFixed(2)).join(", ")}${c.steal5m >= 5 ? ". Steal is CPU time the host gave to other machines." : ""}">${c.cores} core${c.cores === 1 ? "" : "s"}${c.pct != null ? ` · now ${Math.round(c.pct)}%` : ""}${steal}</span>`;
     tiles.push(tile("CPU", shown == null ? "–" : `${Math.round(shown)}<small>%</small>`, sub,
-      meter(shown ?? 0, c.level), "cpu", `<span class="status ${cls}" title="Average over the last 5 minutes">${word}</span>`));
+      meter(shown ?? 0, c.level), "cpu", tileState(cls, word, "Average over the last 5 minutes")));
   }
   if (sys.disk) {
     const d = sys.disk;
@@ -183,9 +183,9 @@ function renderServer(sys) {
       : tile("Redis memory", fmtBytes(r.usedBytes), "No limit set", "", "db"));
   }
   const b = sys.lastBackup;
-  tiles.push(tile("Last backup", b ? ago(b.at) : "–",
+  tiles.push(tile("Last backup", b ? ago(b.at).replace(/ ago$/, "<small>ago</small>") : "–",
     b ? esc(new Date(b.at).toLocaleString()) : "None reported yet. See scripts/backup.sh", "", "archive",
-    b ? `<span class="status ${{ info: "up", warn: "slow", error: "down" }[b.level]}">${{ info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]}</span>` : ""));
+    b ? tileState({ info: "up", warn: "slow", error: "down" }[b.level], { info: "OK", warn: "Not uploaded", error: "Failed" }[b.level]) : ""));
   $("sv-stats").innerHTML = tiles.join("");
 
   const rows = [

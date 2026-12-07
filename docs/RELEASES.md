@@ -18,10 +18,12 @@ CI fails a pull request that doesn't change the version and nickname, or whose n
 ## v0.19.2 · Yaw
 
 **Server page tiles line up.** Long labels such as "Redis memory" and "Last backup" no longer wrap onto two lines
-and push their numbers down, and badges no longer stick out of narrow tiles: when a tile is too narrow for the
-label and the badge on one line, the badge moves next to the number. Details under a number wrap instead of being
-cut off with "…". The CPU chart shows a dot for a minute with no neighbours, such as the first minute after a
-restart, instead of nothing.
+and push their numbers down, and a tile's state no longer sticks out of narrow tiles: when a tile is too narrow for
+the label and the state on one line, the state moves next to the number. The states are now a colored dot and a
+word instead of a pill; a warning or a failure shows a warning or error icon instead of the dot, so it stands out.
+"Nearly full" is now "Critical", and "Last backup" reads "23h ago" with a smaller "ago". Details under a number
+wrap instead of being cut off with "…". The CPU chart shows a dot for a minute with no neighbours, such as the first
+minute after a restart, instead of nothing.
 
 ## v0.19.1 · Xiphias
 
