@@ -146,18 +146,22 @@ jobs:
       - name: Postgres refuses unencrypted connections from outside the server
         run: |
           set -a; . ./.env; set +a
-          # A client outside heaven_net (Docker's default network) reaches the published port like an app on the internet.
-          gw=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          # Connecting to the runner's own network address on the published port arrives like an app on the internet:
+          # Docker forwards it with the client's real address. (A container on another Docker network would not do:
+          # Docker rewrites its address to heaven_net's gateway, so it counts as the same server.)
+          hostip=$(ip route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "runner address: $hostip"
           psql_from() { docker run --rm --network "$1" -e PGPASSWORD="$POSTGRES_PASSWORD" postgres:17-alpine \
-            psql "host=$2 port=$3 user=$POSTGRES_USER dbname=heaven sslmode=$4 connect_timeout=5" -Atc "select ssl from pg_stat_ssl where pid = pg_backend_pid()" 2>&1; }
-          out=$(psql_from bridge "$gw" "${PUBLIC_POSTGRES_PORT:-5432}" disable || true)
+            psql "host=$2 port=$3 user=$POSTGRES_USER dbname=heaven sslmode=$4 connect_timeout=5" \
+            -Atc "select ssl, inet_client_addr() from pg_stat_ssl where pid = pg_backend_pid()" 2>&1; }
+          out=$(psql_from host "$hostip" "${PUBLIC_POSTGRES_PORT:-5432}" disable || true)
           echo "outside, no TLS: $out"
           echo "$out" | grep -q "no encryption" || { echo "::error::Postgres accepted an unencrypted connection from outside"; exit 1; }
-          out=$(psql_from bridge "$gw" "${PUBLIC_POSTGRES_PORT:-5432}" require)
-          echo "outside, TLS: $out"; [ "$out" = t ] || { echo "::error::A TLS connection from outside failed"; exit 1; }
+          out=$(psql_from host "$hostip" "${PUBLIC_POSTGRES_PORT:-5432}" require)
+          echo "outside, TLS: $out"; [ "${out%%|*}" = t ] || { echo "::error::A TLS connection from outside failed"; exit 1; }
           # Apps on the same server (heaven_net) keep working without TLS, with the "same server" connection string.
           out=$(psql_from heaven_net postgres 5432 disable)
-          echo "heaven_net, no TLS: $out"; [ "$out" = f ] || { echo "::error::An app on heaven_net could not connect"; exit 1; }
+          echo "heaven_net, no TLS: $out"; [ "${out%%|*}" = f ] || { echo "::error::An app on heaven_net could not connect"; exit 1; }
 
       - name: Caddy holds requests while the dashboard restarts (deploys)
         run: |
