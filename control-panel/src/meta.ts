@@ -1,5 +1,6 @@
 import pg from "pg";
 import { config } from "./config.js";
+import { guardPool } from "./pg-errors.js";
 
 export type EngineName = "postgres" | "mongo" | "redis";
 
@@ -13,14 +14,14 @@ export interface DatabaseRecord {
 }
 
 /** Pool on the control panel's own metadata database ("heaven"). */
-export const meta = new pg.Pool({
+export const meta = guardPool(new pg.Pool({
   host: config.postgres.host,
   port: config.postgres.port,
   user: config.postgres.user,
   password: config.postgres.password,
   database: config.postgres.metaDatabase,
   max: 5,
-});
+}), "metadata database");
 
 export async function migrate(): Promise<void> {
   await meta.query(`

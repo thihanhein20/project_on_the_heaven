@@ -23,6 +23,14 @@ label and the badge on one line, the badge moves next to the number. Details und
 cut off with "…". The CPU chart shows a dot for a minute with no neighbours, such as the first minute after a
 restart, instead of nothing.
 
+## v0.19.1 · Xiphias
+
+**The dashboard no longer goes down when Postgres drops a connection.** When Postgres restarted or closed an idle
+connection, the panel stopped with "Connection terminated unexpectedly" and restarted, which dropped requests and
+forgot what it keeps in memory, such as login throttles and open encrypted-data viewer links. Heaven's own database
+connections, and the ones it uses to create and check your Postgres databases, now log the error, drop the broken
+connection and open a new one on the next query.
+
 ## v0.19.0 · Whirlwind
 
 **CPU monitoring.** The Server page shows the whole server's CPU, measured every 5 seconds: a tile with the last
