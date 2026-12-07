@@ -15,7 +15,7 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
-## v0.19.1 · Xeric
+## v0.19.2 · Yaw
 
 **Server page tiles line up.** Long labels such as "Redis memory" and "Last backup" no longer wrap onto two lines
 and push their numbers down, and badges no longer stick out of narrow tiles: when a tile is too narrow for the
