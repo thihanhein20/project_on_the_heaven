@@ -28,6 +28,7 @@ export function bucketDir(bucket: string): string {
 /**
  * Validate a user-supplied path ("images/2026/cat.png") and return it normalized
  * plus its absolute location. Rejects anything that could escape the bucket.
+ * Proven in proofs/HeavenProofs/StoragePath.lean (an accepted path never leaves its bucket): change both together.
  */
 export function resolvePath(bucket: string, input: string, { allowRoot = false } = {}) {
   const raw = (input ?? "").replace(/^\/+|\/+$/g, "");

@@ -224,7 +224,12 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.19.2 · Yaw**. The dashboard shows
+Two rules are also **proven** in [Lean](https://lean-lang.org), for every possible input rather than a few
+test cases: a storage path that Heaven accepts can never leave its bucket, and the CPU alert never fires
+early, never flickers and never stays silent. CI checks the proofs and runs the real TypeScript against
+thousands of cases generated from the proven versions. See **[proofs/README.md](proofs/README.md)**.
+
+Each pull request is a release with a version and a nickname, like **v0.20.0 · Zephyr**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together

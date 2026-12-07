@@ -15,6 +15,15 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.20.0 · Zephyr
+
+**Proofs.** Two of Heaven's rules are now proven in Lean, for every possible input rather than a few test cases:
+a storage path Heaven accepts can never leave its bucket (no `..`, however hidden, reaches another bucket or the
+server's files), and the CPU alert never fires early, can't flicker on and off, and never stays silent or stuck.
+Thousands of cases generated from the proven versions run against the real TypeScript in the unit tests, and a
+new **Lean proofs** CI job checks the proofs on every pull request. Nothing new runs on the server. See
+`proofs/README.md`.
+
 ## v0.19.2 · Yaw
 
 **Server page tiles line up.** Long labels such as "Redis memory" and "Last backup" no longer wrap onto two lines
