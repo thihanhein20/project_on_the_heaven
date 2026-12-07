@@ -25,6 +25,10 @@ export interface Engine {
   drop(name: string, username: string): Promise<void>;
   /** Give the app user a new password. Postgres and Redis also disconnect its current sessions. */
   setPassword(name: string, username: string, password: string): Promise<void>;
+  /** Stop the user from logging in and end its sessions. The data is not touched. Safe to repeat. */
+  pause(name: string, username: string): Promise<void>;
+  /** Let the user log in again with the same password. Safe to repeat. */
+  resume(name: string, username: string, password: string): Promise<void>;
   /** How much space the database uses (measured as the admin user). */
   size(name: string): Promise<SizeInfo>;
   /** Run a trivial query as the app user; resolves to round-trip time in ms. */

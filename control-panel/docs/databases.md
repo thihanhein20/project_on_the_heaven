@@ -88,6 +88,16 @@ Only open the engines your apps need. Each `*_BIND` setting is separate, so you 
 
 **Rotate password** on a database's page makes a new password and disconnects every session that used the old one. Update the connection string in every app that uses the database, then restart them.
 
+## Pausing a database
+
+**Pause** on a database's page stops it without deleting anything. Its user can't log in, sessions that are open
+are closed, and Heaven stops checking it, so it isn't counted as down. Apps get an error such as *not permitted to log
+in* (PostgreSQL), *Authentication failed* (MongoDB) or *WRONGPASS* (Redis).
+
+**Resume** lets apps connect again with the same connection string: there is nothing to change in them. The query
+console, **Check now** and **Rotate password** wait until the database is resumed. A database that holds an App Data
+app's data is paused from the app's page instead.
+
 ## Monitoring
 
 Heaven connects as each database's own user every 30 seconds and runs a ping. The dashboard shows the response time, uptime and recent failures. A database that fails two checks in a row is marked as down, and that is recorded on the Activity page.

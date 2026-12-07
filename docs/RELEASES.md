@@ -15,6 +15,18 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.22.0 · Barometer
+
+**Pause instead of delete.** A database you created on the Databases page can now be paused and resumed later.
+While it is paused nothing is deleted: its user just can't log in, open connections are closed, and Heaven stops
+checking it, so it shows as **paused** and never as down. **Resume** lets apps connect again with the same
+connection string. Its query console, **Check now** and **Rotate password** wait until it is resumed.
+
+Apps can be paused too, on the app's page: every request to the App Data API then gets `503` with
+`"paused": true` until you resume it. Users keep their keys and data. An app's database is paused through the app.
+New API endpoints: `POST /api/databases/<id>/pause|resume` and `POST /api/apps/<id>/pause|resume`; databases and
+apps now have `paused` and `pausedAt`.
+
 ## v0.21.0 · Altitude
 
 **Direct or App, at a glance.** Every database on the Databases page now has a label: **Direct** for one you created

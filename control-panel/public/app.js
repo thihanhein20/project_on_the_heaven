@@ -20,7 +20,8 @@ const fmtMs = (v) => (v == null ? "–" : v < 10 ? v.toFixed(2) : v < 100 ? v.to
 const fmtPct = (v) => (v == null ? "–" : `${v >= 99.95 ? 100 : v.toFixed(1)}%`);
 const engineLabel = (e) => ({ postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" })[e] ?? e;
 
-function statusOf(lat) {
+function statusOf(lat, paused = false) {
+  if (paused) return { cls: "paused", text: "paused" };
   if (!lat || lat.lastOk == null) return { cls: "", text: "waiting for first check" };
   if (!lat.lastOk) return { cls: "down", text: "down" };
   if (lat.lastLatencyMs >= SLOW_MS) return { cls: "slow", text: "slow" };
@@ -89,6 +90,7 @@ const SUBS = ["overview", "tables", "diagram", "query"];
 async function showDbPage(id, sub) {
   if (!SUBS.includes(sub)) sub = "overview";
   const fresh = current?.id !== id;
+  if (!fresh && current.paused && sub !== "overview") { location.hash = `databases/${id}`; return; }
   currentSub = sub;
   $("db-home").hidden = true;
   $("db-page").hidden = false;
@@ -108,7 +110,7 @@ async function showDbPage(id, sub) {
   } else if (sub === "overview") {
     await loadDetail(id);
   }
-  if (current && sub !== "overview") showExplorer(sub, current);
+  if (current && sub !== "overview" && !current.paused) showExplorer(sub, current);
 }
 
 window.addEventListener("hashchange", () => {
@@ -252,8 +254,11 @@ async function renderHomeStats(dbs, seq) {
   let buckets = [];
   try { buckets = await api("/api/buckets"); } catch { /* storage tile shows 0 */ }
   if (seq !== refreshSeq) return;
-  const up = dbs.filter((d) => d.latency?.lastOk).length;
-  const down = dbs.filter((d) => d.latency?.lastOk === false).length;
+  // Paused databases are switched off on purpose: they are not counted as down.
+  const paused = dbs.filter((d) => d.paused).length;
+  const running = dbs.filter((d) => !d.paused);
+  const up = running.filter((d) => d.latency?.lastOk).length;
+  const down = running.filter((d) => d.latency?.lastOk === false).length;
   const avgs = dbs.map((d) => d.latency?.avgMs).filter((v) => v != null);
   const avg = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null;
   const perEngine = ["postgres", "mongo", "redis"]
@@ -263,8 +268,10 @@ async function renderHomeStats(dbs, seq) {
   const files = buckets.reduce((n, b) => n + b.usage.files, 0);
   const tiles = [
     ["db", "Databases", `${dbs.length}`, perEngine || "None yet"],
-    ["check", "Healthy", `${up}<small>/ ${dbs.length}</small>`,
-      down ? `<span class="status down">${down} not responding</span>` : dbs.length ? `<span class="ok-text">All responding</span>` : "Nothing to check yet"],
+    ["check", "Healthy", `${up}<small>/ ${running.length}</small>`,
+      down ? `<span class="status down">${down} not responding</span>`
+        : running.length ? `<span class="ok-text">All responding</span>${paused ? ` · ${paused} paused` : ""}`
+        : paused ? `${paused} paused` : "Nothing to check yet"],
     ["gauge", "Average latency", avg == null ? "–" : `${fmtMs(avg)}<small>ms</small>`, "Last 24 hours, all databases"],
     ["folder", "Storage used", fmtBytes(bytes), `${files.toLocaleString()} file${files === 1 ? "" : "s"} in ${buckets.length} bucket${buckets.length === 1 ? "" : "s"}`],
   ];
@@ -335,8 +342,8 @@ function renderDbList() {
   const shown = dbs.filter((d) => dbFilter === "all" || (dbFilter === "app") === (d.source === "app"));
   $("db-list").innerHTML = shown.map((db) => {
     const lat = db.latency;
-    const st = statusOf(lat);
-    return `<button class="card" data-id="${db.id}">
+    const st = statusOf(lat, db.paused);
+    return `<button class="card${db.paused ? " is-paused" : ""}" data-id="${db.id}">
       <div class="card-top">
         <span class="engine-mark" data-engine="${db.engine}"><svg class="ic"><use href="#i-db"/></svg></span>
         <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}${sizeText(db.size, db.engine) ? ` · ${sizeText(db.size, db.engine).bytes}` : ""}</span><span class="card-tags">${sourcePill(db)}</span></span>
@@ -379,7 +386,7 @@ async function loadDetail(id) {
     const db = await api(`/api/databases/${id}`);
     current = db;
     const lat = db.latency;
-    const st = statusOf(lat);
+    const st = statusOf(lat, db.paused);
     $("d-name").textContent = db.name;
     $("d-engine").textContent = engineLabel(db.engine);
     $("d-engine").dataset.engine = db.engine;
@@ -390,7 +397,8 @@ async function loadDetail(id) {
     diagramTab.hidden = db.engine === "redis";
     if (db.engine === "redis" && currentSub === "diagram") location.hash = `databases/${db.id}/tables`;
     $("d-status").className = `status ${st.cls}`;
-    $("d-status").textContent = `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
+    $("d-status").textContent = db.paused ? `paused ${pausedAgo(db.pausedAt)}` : `${st.text} · checked ${ago(lat?.lastCheckedAt)}`;
+    renderPause(db);
     const ms = (v) => (v == null ? "–" : `${fmtMs(v)}<small>ms</small>`);
     const size = sizeText(db.size, db.engine);
     $("d-stats").innerHTML = [
@@ -447,6 +455,63 @@ $("d-check").addEventListener("click", async () => {
     refresh();
   } catch (err) { $("d-error").textContent = err.message; }
   finally { $("d-check").disabled = false; }
+});
+
+// ---------- pause ----------
+function pausedAgo(at) { return Date.now() - new Date(at).getTime() < 60_000 ? "just now" : ago(at); }
+/** A paused database keeps its data, but its user can't log in: apps get "authentication failed". */
+function renderPause(db) {
+  const fromApp = db.source === "app";
+  // Tables, Diagram and Query sign in as the database's user, so they can't work while it is paused.
+  document.querySelectorAll('#d-tabs a[data-sub]:not([data-sub="overview"])').forEach((a) => a.classList.toggle("is-off", db.paused));
+  if (db.paused && currentSub !== "overview") location.hash = `databases/${db.id}`;
+  $("d-check").disabled = db.paused;
+  $("d-rotate").disabled = db.paused;
+  $("d-pause-panel").classList.toggle("is-paused", db.paused);
+  $("d-stats").classList.toggle("is-paused", db.paused);
+  $("d-chart").classList.toggle("is-paused", db.paused);
+  $("d-pause-error").textContent = "";
+  const btn = $("d-pause");
+  if (fromApp && !db.paused) {
+    $("d-pause-title").textContent = "Pause database";
+    $("d-pause-text").innerHTML = `This database holds the data of the app <b>${esc(db.app?.name ?? "")}</b>. Pause the app on its page instead: its users get a clear "paused" message rather than errors.`;
+    btn.hidden = !db.app || !can("apps.view");
+    btn.innerHTML = `<svg class="ic"><use href="#i-apps"/></svg>Open app`;
+    btn.dataset.act = "app";
+    return;
+  }
+  btn.hidden = false;
+  if (db.paused) {
+    $("d-pause-title").textContent = "Database paused";
+    $("d-pause-text").textContent = `Paused ${pausedAgo(db.pausedAt)}. The data is kept, but apps can't connect and Heaven doesn't check it. Resume to let apps connect again with the same connection string.`;
+    btn.innerHTML = `<svg class="ic fill"><use href="#i-play"/></svg>Resume`;
+    btn.className = "small-btn primary";
+    btn.dataset.act = "resume";
+  } else {
+    $("d-pause-title").textContent = "Pause database";
+    $("d-pause-text").textContent = "Stops apps from connecting and disconnects them now, without deleting anything. Resume any time: the connection string stays the same.";
+    btn.innerHTML = `<svg class="ic"><use href="#i-pause"/></svg>Pause`;
+    btn.className = "small-btn";
+    btn.dataset.act = "pause";
+  }
+}
+
+$("d-pause").addEventListener("click", async () => {
+  if (!current) return;
+  const btn = $("d-pause");
+  if (btn.dataset.act === "app") { location.hash = `apps/${current.app.id}`; return; }
+  const act = btn.dataset.act;
+  btn.disabled = true;
+  $("d-pause-error").textContent = "";
+  try {
+    await api(`/api/databases/${current.id}/${act}`, { method: "POST" });
+    toast(act === "pause" ? `Paused ${current.name}` : `Resumed ${current.name}`);
+    await loadDetail(current.id);
+  } catch (err) {
+    $("d-pause-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $("d-reveal").addEventListener("click", () => { revealed = !revealed; renderConn(); });

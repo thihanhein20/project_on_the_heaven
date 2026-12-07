@@ -28,6 +28,8 @@ export async function migrateApps(): Promise<void> {
       requests_per_minute integer NOT NULL DEFAULT 120,
       created_at          timestamptz NOT NULL DEFAULT now()
     );
+    -- Paused: the app's API answers 503 to everyone until it is resumed (the data stays as it is).
+    ALTER TABLE apps ADD COLUMN IF NOT EXISTS paused_at timestamptz;
 
     CREATE TABLE IF NOT EXISTS app_users (
       id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,6 +60,8 @@ export interface AppRecord extends AppLimits {
   databaseId: string;
   registrationOpen: boolean;
   createdAt: Date;
+  /** When it was paused; null while it runs normally. */
+  pausedAt: Date | null;
 }
 
 export const DEFAULT_LIMITS: AppLimits = { maxUsers: 1000, maxBytesPerUser: 10 * 1024 * 1024, maxDocBytes: 256 * 1024, requestsPerMinute: 120 };
@@ -67,6 +71,7 @@ export const LIMIT_CEILINGS: AppLimits = { maxUsers: 1_000_000, maxBytesPerUser:
 function toApp(r: any): AppRecord {
   return {
     id: r.id, name: r.name, databaseId: r.database_id, registrationOpen: r.registration_open, createdAt: r.created_at,
+    pausedAt: r.paused_at ?? null,
     maxUsers: r.max_users, maxBytesPerUser: Number(r.max_bytes_per_user), maxDocBytes: r.max_doc_bytes, requestsPerMinute: r.requests_per_minute,
   };
 }
@@ -111,6 +116,15 @@ export async function updateApp(id: string, patch: Partial<AppLimits> & { regist
     [id, patch.registrationOpen ?? null, patch.maxUsers ?? null, patch.maxBytesPerUser ?? null, patch.maxDocBytes ?? null, patch.requestsPerMinute ?? null],
   );
   appCache.clear();
+  return rows[0] ? toApp(rows[0]) : null;
+}
+
+export async function setAppPaused(id: string, paused: boolean): Promise<AppRecord | null> {
+  const { rows } = await meta.query(
+    "UPDATE apps SET paused_at = CASE WHEN $2 THEN coalesce(paused_at, now()) ELSE NULL END WHERE id = $1 RETURNING *",
+    [id, paused],
+  );
+  appCache.clear(); // the data API sees it at once
   return rows[0] ? toApp(rows[0]) : null;
 }
 

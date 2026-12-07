@@ -37,6 +37,17 @@ async function call<T = any>(method: string, path: string, opts: { json?: unknow
 const admin = <T = any>(method: string, path: string, json?: unknown) => call<T>(method, path, { json, headers: ADMIN });
 const query = (id: string, q: string) => admin("POST", `/api/databases/${id}/query`, { query: q });
 
+/** While paused, the explorer, checks and new passwords are refused with a clear 409. */
+async function assertPausedRefusals(id: string) {
+  for (const r of [await query(id, "SELECT 1"), await admin("POST", `/api/databases/${id}/check`), await admin("POST", `/api/databases/${id}/rotate-password`)]) {
+    assert.equal(r.status, 409, r.text);
+    assert.match(r.body.error, /paused/);
+  }
+  const listed = (await admin("GET", "/api/databases")).body.find((d: any) => d.id === id);
+  assert.equal(listed.paused, true);
+  assert.ok(listed.pausedAt);
+}
+
 test("health check", async () => {
   const r = await call("GET", "/healthz");
   assert.equal(r.status, 200);
@@ -212,6 +223,37 @@ describe("PostgreSQL database lifecycle", () => {
     assert.equal((await query(id, "SELECT 1 AS one")).status, 200);
   });
 
+  test("pause: open connections end, nobody can log in, the data stays; resume lets the same string in", async () => {
+    const open = (url: string) => new pg.Client({ connectionString: url.replace("?sslmode=require", ""), ssl: { rejectUnauthorized: false } });
+    const live = open(externalUrl);
+    live.on("error", () => {});
+    await live.connect();
+    const p = await admin("POST", `/api/databases/${id}/pause`);
+    assert.equal(p.status, 200, p.text);
+    assert.equal(p.body.paused, true);
+    await assert.rejects(live.query("SELECT 1")); // its session was ended
+    await live.end().catch(() => {});
+    const refused = open(externalUrl);
+    await assert.rejects(refused.connect(), /not permitted to log in/);
+    await refused.end().catch(() => {});
+    await assertPausedRefusals(id);
+    assert.equal((await admin("POST", `/api/databases/${id}/pause`)).status, 200); // repeating is harmless
+
+    const r = await admin("POST", `/api/databases/${id}/resume`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.paused, false);
+    assert.equal(r.body.pausedAt, null);
+    const client = open(externalUrl);
+    await client.connect();
+    try {
+      assert.deepEqual((await client.query("SELECT body FROM app_notes")).rows, [{ body: "from the app" }]);
+    } finally {
+      await client.end();
+    }
+    assert.equal((await admin("POST", `/api/databases/${id}/check`)).body.ok, true);
+    assert.equal((await admin("POST", `/api/databases/${id}/resume`)).status, 200); // repeating is harmless
+  });
+
   test("delete needs the exact name", async () => {
     assert.equal((await admin("DELETE", `/api/databases/${id}`, { confirm: "nope" })).status, 400);
   });
@@ -264,6 +306,28 @@ describe("MongoDB database lifecycle", () => {
     await client.connect();
     try {
       assert.equal(await client.db().collection("app_events").countDocuments(), 1);
+    } finally {
+      await client.close();
+    }
+    assert.equal((await admin("POST", `/api/databases/${id}/check`)).body.ok, true);
+  });
+
+  test("pause: nobody can log in, the data stays; resume lets the same string in", async () => {
+    const p = await admin("POST", `/api/databases/${id}/pause`);
+    assert.equal(p.status, 200, p.text);
+    const refused = new MongoClient(externalUrl, { serverSelectionTimeoutMS: 10_000 });
+    await assert.rejects(refused.connect(), /Authentication failed/i);
+    await refused.close().catch(() => {});
+    await assertPausedRefusals(id);
+    assert.equal((await admin("POST", `/api/databases/${id}/pause`)).status, 200);
+
+    assert.equal((await admin("POST", `/api/databases/${id}/resume`)).status, 200);
+    const client = new MongoClient(externalUrl, { serverSelectionTimeoutMS: 10_000 });
+    await client.connect();
+    try {
+      assert.equal(await client.db().collection("app_events").countDocuments(), 1);
+      // Still only its own database after coming back.
+      await assert.rejects(client.db("some_other_db").collection("x").insertOne({ a: 1 }), /not authorized|Unauthorized/i);
     } finally {
       await client.close();
     }
@@ -390,6 +454,25 @@ describe("Redis database lifecycle", () => {
     const c = await connect();
     try {
       assert.equal(await c.get(`${prefix}greeting`), "hello");
+    } finally {
+      c.destroy();
+    }
+  });
+
+  test("pause: open connections end, nobody can log in, the keys stay; resume lets the same string in", async () => {
+    const live = await connect();
+    const p = await admin("POST", `/api/databases/${id}/pause`);
+    assert.equal(p.status, 200, p.text);
+    await assert.rejects(live.get(`${prefix}greeting`)); // disconnected
+    live.destroy();
+    await assert.rejects(connect(), /WRONGPASS|invalid username-password/i);
+    await assertPausedRefusals(id);
+
+    assert.equal((await admin("POST", `/api/databases/${id}/resume`)).status, 200);
+    const c = await connect();
+    try {
+      assert.equal(await c.get(`${prefix}greeting`), "hello");
+      await assert.rejects(c.set("no_prefix", "x"), /NOPERM/); // same limits as before
     } finally {
       c.destroy();
     }
@@ -746,6 +829,8 @@ describe("activity history", () => {
     assert.ok(has("database.created", `ci_pg_${RUN}`));
     assert.ok(has("database.password_rotated", `ci_pg_${RUN}`));
     assert.ok(has("database.deleted", `ci_redis_${RUN}`));
+    assert.ok(has("database.paused", `ci_pg_${RUN}`));
+    assert.ok(has("database.resumed", `ci_redis_${RUN}`));
     assert.ok(has("bucket.created", `ci-bucket-${RUN}`));
     assert.ok(has("bucket.key_rotated", `ci-bucket-${RUN}`));
     assert.ok(has("auth.login_failed"));
@@ -991,6 +1076,33 @@ describe("App Data API", () => {
     assert.ok(users.body.users.some((u: any) => u.id === userId && u.label === "To block"));
     assert.equal((await admin("DELETE", `/api/apps/${appId}/users/${userId}`)).status, 200);
     assert.equal((await data("/me", "GET", { key: secret })).status, 401);
+  });
+
+  test("pausing the app: every request gets 503 \"paused\", nothing is lost, resume brings it back", async () => {
+    const { secret } = await register("Pause test");
+    await data("/collections/notes/n1", "PUT", { key: secret, json: { text: "kept" } });
+    // Its database is paused through the app, not on the Databases page.
+    const viaDb = await admin("POST", `/api/databases/${databaseId}/pause`);
+    assert.equal(viaDb.status, 409);
+    assert.match(viaDb.body.error, /Apps page/);
+
+    const p = await admin("POST", `/api/apps/${appId}/pause`);
+    assert.equal(p.status, 200, p.text);
+    assert.equal(p.body.paused, true);
+    for (const r of [await data("/me", "GET", { key: secret }), await data("/register", "POST", { json: {} }), await data("/collections/notes/n1", "GET", { key: secret })]) {
+      assert.equal(r.status, 503, r.text);
+      assert.equal(r.body.paused, true);
+      assert.match(r.body.error, /paused/);
+    }
+    assert.equal((await admin("GET", `/api/apps/${appId}`)).body.paused, true);
+
+    const r = await admin("POST", `/api/apps/${appId}/resume`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.paused, false);
+    const doc = await data("/collections/notes/n1", "GET", { key: secret });
+    assert.equal(doc.status, 200, doc.text);
+    assert.equal(doc.body.data.text, "kept");
+    await data("/me", "DELETE", { key: secret });
   });
 
   test("a user can delete themselves and all their data", async () => {

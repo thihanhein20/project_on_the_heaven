@@ -87,6 +87,10 @@ async function registerDashboardLinks(app: FastifyInstance) {
         await forbidden(reply);
         return null;
       }
+      if (found.pausedAt) {
+        await reply.code(409).send({ error: "This app is paused. Resume it to view its data.", paused: true });
+        return null;
+      }
       const token = req.cookies[SESSION_COOKIE];
       if (p.kind !== "user" || !token) {
         await reply.code(400).send({ error: "Log in with an account: the server key can't link a phone" });

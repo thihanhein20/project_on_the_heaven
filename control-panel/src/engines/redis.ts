@@ -100,6 +100,19 @@ export const redisEngine: Engine = {
     await a.sendCommand(["CLIENT", "KILL", "USER", username]).catch(() => {});
   },
 
+  async pause(_name, username) {
+    const a = await admin();
+    await a.sendCommand(["ACL", "SETUSER", username, "off"]);
+    await a.sendCommand(["ACL", "SAVE"]); // users.acl keeps it off across restarts
+    await a.sendCommand(["CLIENT", "KILL", "USER", username]).catch(() => {});
+  },
+
+  async resume(_name, username) {
+    const a = await admin();
+    await a.sendCommand(["ACL", "SETUSER", username, "on"]);
+    await a.sendCommand(["ACL", "SAVE"]);
+  },
+
   async size(name) {
     // Redis has no per-app size, so add up the memory of the app's keys (up to SIZE_KEY_LIMIT of them).
     const a = await admin();

@@ -11,6 +11,8 @@ export interface DatabaseRecord {
   username: string;
   passwordEnc: string;
   createdAt: Date;
+  /** When it was paused; null while it runs normally. */
+  pausedAt: Date | null;
 }
 
 /** Pool on the control panel's own metadata database ("heaven"). */
@@ -38,6 +40,8 @@ export async function migrate(): Promise<void> {
     -- Allowed engines (re-created so existing installs pick up new engines).
     ALTER TABLE databases DROP CONSTRAINT IF EXISTS databases_engine_check;
     ALTER TABLE databases ADD CONSTRAINT databases_engine_check CHECK (engine IN ('postgres', 'mongo', 'redis'));
+    -- Paused: its user can't log in until it is resumed (the data stays as it is).
+    ALTER TABLE databases ADD COLUMN IF NOT EXISTS paused_at timestamptz;
 
     CREATE TABLE IF NOT EXISTS latency_checks (
       id          bigserial PRIMARY KEY,
@@ -77,6 +81,7 @@ function toRecord(row: any): DatabaseRecord {
     username: row.username,
     passwordEnc: row.password_enc,
     createdAt: row.created_at,
+    pausedAt: row.paused_at ?? null,
   };
 }
 
@@ -103,6 +108,14 @@ export async function insertDatabase(
     [r.name, r.engine, r.username, r.passwordEnc],
   );
   return toRecord(rows[0]);
+}
+
+export async function setDatabasePaused(id: string, paused: boolean): Promise<DatabaseRecord | null> {
+  const { rows } = await meta.query(
+    "UPDATE databases SET paused_at = CASE WHEN $2 THEN coalesce(paused_at, now()) ELSE NULL END WHERE id = $1 RETURNING *",
+    [id, paused],
+  );
+  return rows[0] ? toRecord(rows[0]) : null;
 }
 
 export async function deleteDatabase(id: string): Promise<void> {
