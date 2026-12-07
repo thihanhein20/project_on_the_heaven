@@ -14,7 +14,7 @@ In the dashboard, as a super admin or admin:
    | Permission | Lets it read |
    |---|---|
    | Databases → **View** | Databases, their health, response times and connection details (passwords hidden) |
-   | Other → **Server page** | Disk, memory, Redis memory and the size of every database and bucket |
+   | Other → **Server page** | CPU, disk, memory, Redis memory and the size of every database and bucket |
    | Other → **Activity** | The activity history, such as outages, logins and backups |
    | Storage → **View & download** | Buckets with their file count and size. **It also allows downloading their files** |
    | Apps → **View apps & users** | App Data apps with their users and usage |
@@ -79,7 +79,8 @@ databases = s.get(f"{heaven}/api/databases").json()
 | `GET` | `/api/databases` | Databases → View | Every database the role can see, with its [latest check and 24-hour figures](#databases) |
 | `GET` | `/api/databases/<id>` | Databases → View | One database with connection details (passwords hidden) and its last 10 failed checks |
 | `GET` | `/api/databases/<id>/latency?hours=24` | Databases → View | [Response times over time](#response-times), 1 to 720 hours |
-| `GET` | `/api/system` | Server page | [Disk, memory, load, Redis memory and sizes](#server) |
+| `GET` | `/api/system` | Server page | [CPU, disk, memory, Redis memory and sizes](#server) |
+| `GET` | `/api/system/cpu?hours=24` | Server page | [CPU use over time](#cpu), 1 to 744 hours |
 | `GET` | `/api/activity?limit=50&filter=problems` | Activity | [Activity history](#activity), newest first |
 | `GET` | `/api/buckets` | Storage → View & download | Buckets with `usage: {files, bytes}` |
 | `GET` | `/api/apps` | Apps → View apps & users | App Data apps with `stats: {users, documents, bytes, activeDay}` |
@@ -133,6 +134,7 @@ At most about 240 points, each summarising the checks in its time slot.
   "memory": { "totalBytes": 2063597568, "availableBytes": 912261120, "usedPct": 55.8, "swapTotalBytes": 2147479552, "swapUsedBytes": 104857600 },
   "load": [0.12, 0.2, 0.18],
   "cpus": 1,
+  "cpu": { "pct": 7.5, "avg5m": 9.2, "steal5m": 0.4, "cores": 1, "load": [0.12, 0.2, 0.18], "level": "ok", "busyMinutes": 0 },
   "uptimeSeconds": 864000,
   "redis": { "usedBytes": 1572864, "maxBytes": 134217728, "usedPct": 1.2, "level": "ok" },
   "databases": [ { "id": "7f8d079b-…", "name": "shop", "engine": "postgres", "bytes": 8421376 } ],
@@ -144,6 +146,22 @@ At most about 240 points, each summarising the checks in its time slot.
 - **`level`** is `ok`, `warn` (85% or more) or `critical` (95% or more), the same thresholds as the dashboard's banner.
 - **Measurements are a few minutes old.** Add `?fresh=1` to measure now; it takes longer.
 - **`lastBackup`** is the latest activity entry whose kind starts with `backup.`. It's `null` without the Activity permission, or before the first backup.
+- **`cpu`** is measured every 5 seconds, so it's always current: `pct` is the last few seconds and `avg5m` the last 5 minutes, for the whole server (every database, Heaven, and builds during a deploy). `steal5m` is the share the host gave to other machines; on a shared-CPU server, a high value means the host itself is busy. `level` is `warn` from a 70% average over 5 minutes, and `critical` once CPU has stayed at 90% or more for 10 minutes. At that point Heaven also adds a `server.cpu` warning to the activity history, and an all-clear once it has stayed under 70% for 5 minutes. A deploy or a backup is shorter than that, so it doesn't warn.
+
+### CPU
+
+`GET /api/system/cpu?hours=24` returns CPU use over time: each point is the average and peak of its period, at most about 240 points. History is kept as long as response times (`RETENTION_DAYS`, 14 days by default).
+
+```json
+{
+  "hours": 24,
+  "now": { "pct": 7.5, "avg5m": 9.2, "steal5m": 0.4, "cores": 1, "load": [0.12, 0.2, 0.18], "level": "ok", "busyMinutes": 0 },
+  "points": [
+    { "t": "2026-12-06T11:54:00.000Z", "avgPct": 22.1, "maxPct": 35.6, "stealPct": 1.5 },
+    { "t": "2026-12-06T12:00:00.000Z", "avgPct": 96.4, "maxPct": 100, "stealPct": 0.2 }
+  ]
+}
+```
 
 ### Activity
 
