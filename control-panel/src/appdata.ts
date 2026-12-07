@@ -86,6 +86,12 @@ export async function getAppByName(name: string): Promise<AppRecord | null> {
   return rows[0] ? toApp(rows[0]) : null;
 }
 
+/** For every database that holds an app's data: the app's id and name. */
+export async function appsByDatabase(): Promise<Map<string, { id: string; name: string }>> {
+  const { rows } = await meta.query("SELECT id, name, database_id FROM apps");
+  return new Map(rows.map((r) => [r.database_id as string, { id: r.id as string, name: r.name as string }]));
+}
+
 export async function appUsingDatabase(databaseId: string): Promise<AppRecord | null> {
   const { rows } = await meta.query("SELECT * FROM apps WHERE database_id = $1", [databaseId]);
   return rows[0] ? toApp(rows[0]) : null;

@@ -299,20 +299,54 @@ async function refresh() {
   );
   if (seq !== refreshSeq || !$("db-page").hidden) return;
 
-  $("db-list").innerHTML = dbs.map((db, i) => {
+  lastDbs = dbs;
+  lastSparks = new Map(dbs.map((db, i) => [db.id, sparks[i]]));
+  renderDbList();
+}
+
+/** "Direct": created on this page, apps use its connection string. "App": holds an App Data app's data. */
+function sourcePill(db, { link = false } = {}) {
+  if (db.source === "app" && db.app) {
+    const tip = `Holds the data of the app ${db.app.name}. Apps reach it with the app's URL and keys, not a connection string.`;
+    const inner = `<svg class="ic"><use href="#i-apps"/></svg>App${link ? ` · ${esc(db.app.name)}` : ""}`;
+    return link && can("apps.view")
+      ? `<a class="src-pill app" href="#apps/${db.app.id}" title="${esc(tip)}">${inner}</a>`
+      : `<span class="src-pill app" title="${esc(tip)}">${inner}</span>`;
+  }
+  return `<span class="src-pill direct" title="Created on the Databases page. Apps connect with its connection string."><svg class="ic"><use href="#i-key"/></svg>Direct</span>`;
+}
+
+let lastDbs = [];
+let lastSparks = new Map();
+let dbFilter = (() => { try { return localStorage.getItem("heaven.dbFilter") || "all"; } catch { return "all"; } })();
+
+function renderDbList() {
+  const dbs = lastDbs;
+  const counts = { all: dbs.length, direct: dbs.filter((d) => d.source !== "app").length, app: dbs.filter((d) => d.source === "app").length };
+  if (!counts[dbFilter]) dbFilter = "all";
+  document.querySelectorAll("#db-filter [data-source]").forEach((b) => {
+    const k = b.dataset.source;
+    b.classList.toggle("active", k === dbFilter);
+    b.setAttribute("aria-pressed", String(k === dbFilter));
+    b.innerHTML = `${{ all: "All", direct: "Direct", app: "App" }[k]} <span class="seg-count">${counts[k]}</span>`;
+    b.disabled = k !== "all" && !counts[k];
+  });
+  $("db-filter").hidden = !counts.app || !counts.direct; // nothing to tell apart
+  const shown = dbs.filter((d) => dbFilter === "all" || (dbFilter === "app") === (d.source === "app"));
+  $("db-list").innerHTML = shown.map((db) => {
     const lat = db.latency;
     const st = statusOf(lat);
     return `<button class="card" data-id="${db.id}">
       <div class="card-top">
         <span class="engine-mark" data-engine="${db.engine}"><svg class="ic"><use href="#i-db"/></svg></span>
-        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}${sizeText(db.size, db.engine) ? ` · ${sizeText(db.size, db.engine).bytes}` : ""}</span></span>
+        <span class="card-title"><span class="card-name">${esc(db.name)}</span><span class="card-sub">${engineLabel(db.engine)}${sizeText(db.size, db.engine) ? ` · ${sizeText(db.size, db.engine).bytes}` : ""}</span><span class="card-tags">${sourcePill(db)}</span></span>
         <span class="status ${st.cls}">${st.cls ? st.text : "pending"}</span>
       </div>
       <div class="card-metric">
         <span class="card-latency">${lat?.lastOk ? fmtMs(lat.lastLatencyMs) : "–"}</span><span class="unit">ms</span>
         <span class="muted small">latest check</span>
       </div>
-      ${sparkline(sparks[i])}
+      ${sparkline(lastSparks.get(db.id) ?? [])}
       <div class="card-meta">
         <span>24h avg <b>${fmtMs(lat?.avgMs)}</b> ms</span>
         <span>p95 <b>${fmtMs(lat?.p95Ms)}</b> ms</span>
@@ -321,6 +355,14 @@ async function refresh() {
     </button>`;
   }).join("");
 }
+
+$("db-filter").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-source]");
+  if (!b || b.disabled) return;
+  dbFilter = b.dataset.source;
+  try { localStorage.setItem("heaven.dbFilter", dbFilter); } catch { /* private window */ }
+  renderDbList();
+});
 
 $("db-list").addEventListener("click", (e) => {
   const card = e.target.closest(".card");
@@ -341,6 +383,7 @@ async function loadDetail(id) {
     $("d-name").textContent = db.name;
     $("d-engine").textContent = engineLabel(db.engine);
     $("d-engine").dataset.engine = db.engine;
+    $("d-source").outerHTML = sourcePill(db, { link: true }).replace(/^<(a|span) /, '<$1 id="d-source" ');
     $("tab-label-tables").textContent = { mongo: "Collections", redis: "Keys" }[db.engine] ?? "Tables";
     // Redis keys have no relationships to draw.
     const diagramTab = document.querySelector('#d-tabs a[data-sub="diagram"]');
