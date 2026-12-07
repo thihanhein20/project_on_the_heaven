@@ -348,6 +348,19 @@ a.nav-button { text-decoration: none; }
 .badge.engine[data-engine="redis"] { color: var(--redis); background: color-mix(in srgb, var(--redis) 10%, transparent); border-color: color-mix(in srgb, var(--redis) 30%, transparent); }
 .badge.public, .badge.warn { color: var(--warn-text); background: var(--warn-soft); border-color: transparent; }
 .badge.tiny { font-size: 10.5px; padding: 0 6px; }
+/* How a database is used: "Direct" (connection string) or "App" (an App Data app's URL and keys). */
+.src-pill {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  padding: 2px 9px 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+  text-decoration: none;
+}
+.src-pill .ic { width: 13px; height: 13px; stroke-width: 2; }
+.src-pill.app { color: var(--link); background: var(--accent-soft); border-color: color-mix(in srgb, var(--link) 30%, transparent); }
+a.src-pill.app:hover { border-color: var(--link); }
+.card-tags { display: flex; gap: 6px; margin-top: 6px; }
+.section-head-main { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.seg-count { font-variant-numeric: tabular-nums; opacity: .65; margin-left: 2px; }
+.segmented button:disabled { opacity: .45; cursor: default; }
 .badge.closed { color: var(--muted); }
 
 /* Status pill: always an icon + a word, never color alone */

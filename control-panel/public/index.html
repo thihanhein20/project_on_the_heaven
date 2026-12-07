@@ -164,7 +164,14 @@
           <div id="home-stats" class="stat-row"></div>
 
           <div class="section-head">
-            <h2>All databases</h2>
+            <div class="section-head-main">
+              <h2>All databases</h2>
+              <div class="segmented" id="db-filter" role="group" aria-label="Show databases" hidden>
+                <button type="button" data-source="all" class="active">All</button>
+                <button type="button" data-source="direct" title="Created here. Apps connect with the connection string.">Direct</button>
+                <button type="button" data-source="app" title="Hold the data of an App Data app. Apps connect with the app's URL and keys.">App</button>
+              </div>
+            </div>
             <span id="refresh-note" class="muted small"></span>
           </div>
           <div id="db-list" class="grid"></div>
@@ -183,6 +190,7 @@
             <div class="title-row">
               <h1 id="d-name"></h1>
               <span id="d-engine" class="badge engine"></span>
+              <span id="d-source"></span>
               <span id="d-status" class="status"></span>
             </div>
           </div>

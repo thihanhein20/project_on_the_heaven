@@ -62,6 +62,8 @@ Response `201`:
   "username": "blog_user",
   "createdAt": "2026-12-04T09:30:00.000Z",
   "size": null,
+  "source": "direct",
+  "app": null,
   "connection": {
     "external": "postgresql://blog_user:...@{{DB_HOST}}:{{PG_PORT}}/blog?sslmode=require",
     "internal": "postgresql://blog_user:...@postgres:5432/blog",
@@ -69,6 +71,11 @@ Response `201`:
   }
 }
 ```
+
+`source` says how the database is used: `"direct"` for one created here (apps connect with its connection
+string) or `"app"` for one that holds an [App Data](app-data.md) app's data (apps reach it with the app's URL and
+keys). For `"app"`, `app` is `{"id": "...", "name": "expenses"}`; otherwise it is `null`. The dashboard shows this as
+a **Direct** or **App** label on each database.
 
 Redis databases also have `connection.keyPrefix`, for example `"blog:"`. `409` means a database of that engine and name exists already.
 

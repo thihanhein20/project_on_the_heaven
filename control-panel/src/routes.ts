@@ -5,7 +5,7 @@ import { lastActivity, listActivity, record } from "./activity.js";
 import { actorOf, forbidden, need, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { decrypt, encrypt, generatePassword } from "./crypto.js";
-import { appUsingDatabase, listAppUsers } from "./appdata.js";
+import { appsByDatabase, appUsingDatabase, listAppUsers } from "./appdata.js";
 import { appTables, getSchema, runQuery } from "./explorer.js";
 import { engines } from "./engines/index.js";
 import {
@@ -45,8 +45,15 @@ const createBody = z.object({
 
 const idParams = z.object({ id: z.string().uuid() });
 
-function publicView(db: DatabaseRecord) {
-  return { id: db.id, name: db.name, engine: db.engine, username: db.username, createdAt: db.createdAt, size: sizeOf(db.id) };
+/**
+ * `source` says how the database is used: "direct" (created on the Databases page, apps connect with its
+ * connection string) or "app" (holds the data of an App Data app, which apps reach with the app's URL and keys).
+ */
+function publicView(db: DatabaseRecord, app: { id: string; name: string } | null = null) {
+  return {
+    id: db.id, name: db.name, engine: db.engine, username: db.username, createdAt: db.createdAt, size: sizeOf(db.id),
+    source: app ? "app" : "direct", app,
+  };
 }
 
 /** Connection strings, with the password left out for roles that may not see it. */
@@ -90,10 +97,10 @@ export async function registerRoutes(app: FastifyInstance) {
 
     api.get("/api/databases", { preHandler: need("databases.view") }, async (req) => {
       const p = req.principal!;
-      const [dbs, summaries] = await Promise.all([listDatabases(), latencySummaries()]);
+      const [dbs, summaries, apps] = await Promise.all([listDatabases(), latencySummaries(), appsByDatabase()]);
       return dbs
         .filter((db) => canDatabase(p, "databases.view", db.id))
-        .map((db) => ({ ...publicView(db), latency: summaries.get(db.id) ?? null }));
+        .map((db) => ({ ...publicView(db, apps.get(db.id) ?? null), latency: summaries.get(db.id) ?? null }));
     });
 
     api.post("/api/databases", { preHandler: need("databases.create") }, async (req, reply) => {
@@ -135,9 +142,9 @@ export async function registerRoutes(app: FastifyInstance) {
     api.get("/api/databases/:id", async (req, reply) => {
       const db = await loadDb(req, reply, "databases.view");
       if (!db) return;
-      const [summaries, failures] = await Promise.all([latencySummaries(), recentFailures(db.id)]);
+      const [summaries, failures, app] = await Promise.all([latencySummaries(), recentFailures(db.id), appUsingDatabase(db.id)]);
       return {
-        ...publicView(db),
+        ...publicView(db, app && { id: app.id, name: app.name }),
         connection: connectionFor(req, db, decrypt(db.passwordEnc)),
         latency: summaries.get(db.id) ?? null,
         recentFailures: failures,

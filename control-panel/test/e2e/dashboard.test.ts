@@ -102,6 +102,7 @@ describe("dashboard", () => {
     assert.equal(await page.evaluate(() => (document.getElementById("create-db-dialog") as HTMLDialogElement).open), false);
     await page.locator("#d-stats .stat").first().waitFor();
     assert.match((await page.textContent("#d-ext")) ?? "", /postgresql:\/\/.*••••/); // password hidden by default
+    assert.equal((await page.textContent("#d-source"))?.trim(), "Direct"); // created here, not by an app
   });
 
   step("query console: create tables and read them back", async () => {
@@ -312,6 +313,7 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     // Browse data opens the app's database in the App view: its own collection names and fields.
     await page.click("#ap-browse");
     await page.locator('#t-mode [data-mode="app"].active').waitFor();
+    await page.locator("a#d-source.src-pill.app", { hasText: APP }).waitFor(); // labelled as the app's database
     await page.locator('.t-item[data-table="expenses"]').waitFor();
     await page.locator("#t-preview pre.doc", { hasText: "amount: 9.5" }).waitFor();
     await page.click('#t-mode [data-mode="raw"]');

@@ -15,6 +15,14 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.21.0 · Altitude
+
+**Direct or App, at a glance.** Every database on the Databases page now has a label: **Direct** for one you created
+there (apps connect with its connection string) or **App** for one that holds an App Data app's data (apps reach it
+with the app's URL and keys). A filter next to "All databases" shows all, only direct or only app databases, with how
+many of each; it appears once you have both kinds and remembers your choice. On a database's own page the label
+names the app and links to it. The API returns the same as `source` (`"direct"` or `"app"`) and `app`.
+
 ## v0.20.0 · Zephyr
 
 **Proofs.** Two of Heaven's rules are now proven in Lean, for every possible input rather than a few test cases:
