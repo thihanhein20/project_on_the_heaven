@@ -1,19 +1,20 @@
 import pg from "pg";
 import { config } from "../config.js";
 import type { DatabaseRecord } from "../meta.js";
+import { guardClient, guardPool } from "../pg-errors.js";
 import type { Engine } from "./types.js";
 
 const { escapeIdentifier, escapeLiteral } = pg;
 
 /** Superuser pool on the maintenance database, used for CREATE/DROP. */
-const admin = new pg.Pool({
+const admin = guardPool(new pg.Pool({
   host: config.postgres.host,
   port: config.postgres.port,
   user: config.postgres.user,
   password: config.postgres.password,
   database: "postgres",
   max: 2,
-});
+}), "postgres admin");
 
 /** One small persistent pool per app database, connecting as the app's own user. */
 const probes = new Map<string, pg.Pool>();
@@ -33,9 +34,8 @@ function probeFor(db: DatabaseRecord, password: string, timeoutMs: number): pg.P
       query_timeout: timeoutMs,
       ssl: config.postgres.ssl ? { rejectUnauthorized: false } : undefined,
     });
-    pool.on("error", () => {
-      /* broken idle connection: the next ping reconnects */
-    });
+    // Broken connections are expected here (password rotation ends them): the next ping reconnects.
+    guardPool(pool, `postgres probe ${db.name}`, "debug");
     probes.set(db.id, pool);
   }
   return pool;
@@ -72,10 +72,10 @@ export const postgresEngine: Engine = {
   async size(name) {
     const { rows } = await admin.query("SELECT pg_database_size($1)::bigint AS bytes", [name]);
     // Counting tables needs a connection to that database; the admin pool is on "postgres".
-    const client = new pg.Client({
+    const client = guardClient(new pg.Client({
       host: config.postgres.host, port: config.postgres.port,
       user: config.postgres.user, password: config.postgres.password, database: name,
-    });
+    }), `postgres size ${name}`);
     let items: number | undefined;
     try {
       await client.connect();
