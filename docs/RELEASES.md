@@ -15,6 +15,19 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.22.1 · Cumulus
+
+**Security fixes from a review of the whole codebase.**
+
+- **PostgreSQL requires TLS from the internet**, like MongoDB and Redis already did. Unencrypted connections from
+  outside the server are refused ("no encryption"); apps on the server's own Docker network can still use the
+  "same server" string without TLS. The connection strings already ask for TLS, so working apps don't change.
+- **Pages on other subdomains can't act as you.** With the dashboard's login cookie, only the dashboard's own pages
+  may change things. A form or script on, say, `blog.example.com` next to `heaven.example.com` is refused (`403`).
+  Scripts, apps and the server key are not affected.
+- **Uploaded files can't run scripts.** Only images, video, audio, fonts, PDF, plain text, CSV, Markdown and JSON
+  open in the browser. Everything else, including every XML format (RSS, Atom...), is a sandboxed download.
+
 ## v0.22.0 · Barometer
 
 **Pause instead of delete.** A database you created on the Databases page can now be paused and resumed later.

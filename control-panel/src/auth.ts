@@ -151,6 +151,30 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
   }
 }
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * True for a browser request that would change something with the login cookie but was started by another
+ * page. The cookie is SameSite=Strict, so other websites never send it, but pages on sibling subdomains
+ * (blog.example.com next to heaven.example.com) count as the same site and would. Only the dashboard's own
+ * pages may use the cookie to change things. Requests with an Authorization header (server key, bucket
+ * keys) and clients that aren't browsers (scripts, mobile apps: no Origin / Sec-Fetch-Site) are not affected.
+ */
+export function crossSiteCookieRequest(req: FastifyRequest): boolean {
+  if (SAFE_METHODS.has(req.method)) return false;
+  if (req.headers.authorization) return false;
+  if (!req.headers.cookie?.includes(`${SESSION_COOKIE}=`)) return false;
+  const site = req.headers["sec-fetch-site"];
+  if (typeof site === "string") return site !== "same-origin" && site !== "none";
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== req.host;
+  } catch {
+    return true; // "null" (sandboxed pages, some redirects)
+  }
+}
+
 /** The 401 body; says so when the session just ended for inactivity, so the login page can explain. */
 export function notLoggedIn(req: FastifyRequest) {
   return req.sessionEnded === "idle"

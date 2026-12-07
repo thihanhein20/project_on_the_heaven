@@ -133,6 +133,8 @@ Response `201`: `{"files": [ ...one object per file, as for PUT... ]}`.
 ## Download a file
 
 `GET /storage/<bucket>/<path>` returns the file. Add `?download=1` to make browsers save it instead of showing it.
+Only images, video, audio, fonts, PDF, plain text, CSV, Markdown and JSON are shown in the browser; other types
+(HTML, SVG, XML, JavaScript, archives...) are always saved as downloads.
 
 ```bash tab="curl"
 curl -o cover.jpg "{{BASE_URL}}/storage/blog-uploads/covers/hello-world.jpg" \

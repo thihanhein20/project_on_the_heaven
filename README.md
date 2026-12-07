@@ -229,7 +229,7 @@ test cases: a storage path that Heaven accepts can never leave its bucket, and t
 early, never flickers and never stays silent. CI checks the proofs and runs the real TypeScript against
 thousands of cases generated from the proven versions. See **[proofs/README.md](proofs/README.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.22.0 · Barometer**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.22.1 · Cumulus**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together

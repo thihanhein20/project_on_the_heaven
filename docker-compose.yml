@@ -48,9 +48,14 @@ services:
       - ssl_key_file=/certs/pg/server.key
       - -c
       - password_encryption=scram-sha-256
+      # Connections from outside the server must use TLS, like MongoDB and Redis (infra/postgres/pg_hba.conf).
+      - -c
+      - hba_file=/etc/heaven/postgres/pg_hba.conf
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/01-lockdown.sql:/docker-entrypoint-initdb.d/01-lockdown.sql:ro
+      # The folder, not the file: a deploy replaces pg_hba.conf, and a file mount would keep showing the old one.
+      - ./infra/postgres:/etc/heaven/postgres:ro
       - certs:/certs:ro
     ports:
       # 127.0.0.1 = only reachable from the server itself. Set POSTGRES_BIND=0.0.0.0

@@ -52,6 +52,7 @@ Errors from PostgreSQL, MongoDB and Redis come from the database itself, through
 | Error | Cause |
 |---|---|
 | `self-signed certificate` | The driver verifies certificates. Use the setting for your driver in [Databases](databases.md#tls-and-the-self-signed-certificate) |
+| `pg_hba.conf rejects connection ... no encryption` | The app connected to PostgreSQL without TLS. Use the connection string as it is, with `sslmode=require` (or `no-verify`, see above) |
 | `password authentication failed` / `Authentication failed` / `WRONGPASS` | The password was rotated. Copy the new connection string from the dashboard |
 | `NOPERM No permissions to access a key` | A Redis key without the database's prefix. See [Redis](redis.md#the-key-prefix) |
 | `NOPERM ... has no permissions to run the '...' command` | A Redis command that isn't allowed. See [Redis](redis.md#commands-that-are-not-allowed) |

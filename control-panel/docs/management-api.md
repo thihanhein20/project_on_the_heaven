@@ -16,6 +16,11 @@ There are two ways in:
 
 An account can only use the endpoints its role allows; others answer `403`. After 5 wrong keys, passwords or codes from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Requests with a JSON body need `Content-Type: application/json`.
 
+With an account's session cookie, requests that change something (anything but `GET`) are refused with `403` when
+a browser says they came from another page (its `Origin` or `Sec-Fetch-Site` header). Only the dashboard itself
+can use the cookie that way. Scripts and apps don't send those headers and are not affected, and neither is the
+server key.
+
 ## Databases
 
 | Method | Path | Does |
