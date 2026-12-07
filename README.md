@@ -224,7 +224,7 @@ on `main` (after a merge), the **Deploy** workflow backs up the server, uploads 
 rebuilds it and checks its health, rolling back automatically if something is wrong.
 Setup and details: **[docs/CI_CD.md](docs/CI_CD.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.19.0 · Whirlwind**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.19.1 · Xeric**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together

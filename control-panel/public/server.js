@@ -88,10 +88,14 @@ function drawCpu(points, hours) {
   const times = points.map((p) => new Date(p.t).getTime());
   const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
   const gapMs = Math.max(3 * (steps[Math.floor(steps.length / 2)] ?? 0), 3 * 60 * 1000);
+  const joinedAt = (i) => i > 0 && i < points.length && times[i] - times[i - 1] <= gapMs;
+  // A point with no neighbour (the first minute after a start) has no line to draw: show it as a dot.
+  const dots = points.filter((p, i) => !joinedAt(i) && !joinedAt(i + 1))
+    .map((p) => `<circle class="dot" cx="${x(p.t).toFixed(1)}" cy="${y(p.avgPct).toFixed(1)}" r="3"/>`).join("");
   let line = "", peak = "", area = "", segStart = null, lastX = null;
   points.forEach((p, i) => {
     const px = x(p.t).toFixed(1);
-    const joined = i > 0 && times[i] - times[i - 1] <= gapMs;
+    const joined = joinedAt(i);
     if (!joined && segStart !== null) { area += `L${lastX},${y(0)} L${segStart},${y(0)} Z `; segStart = null; }
     const py = y(p.avgPct).toFixed(1);
     if (segStart === null) { line += `M${px},${py} `; peak += `M${px},${y(p.maxPct).toFixed(1)} `; area += `M${px},${y(0)} L${px},${py} `; segStart = px; }
@@ -105,7 +109,7 @@ function drawCpu(points, hours) {
       <stop offset="0" style="stop-color: var(--accent); stop-opacity: .22"/><stop offset="1" style="stop-color: var(--accent); stop-opacity: 0"/>
     </linearGradient></defs>
     ${grid}<line class="busy-line" x1="${L}" x2="${W - R}" y1="${y(90)}" y2="${y(90)}"/>
-    <path class="area" style="fill: url(#cpu-fill)" d="${area}"/><path class="peak" d="${peak}"/><path class="line" d="${line}"/>
+    <path class="area" style="fill: url(#cpu-fill)" d="${area}"/><path class="peak" d="${peak}"/><path class="line" d="${line}"/>${dots}
     <g class="xhair-layer" visibility="hidden"><line class="xhair" y1="${T}" y2="${H - B}"/><circle class="xhair-dot" r="4.5"/></g>
     <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>
     <div class="chart-tip" hidden></div>`;
