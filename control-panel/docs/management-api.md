@@ -14,7 +14,7 @@ There are two ways in:
 | **Server key** | The owner's own scripts: backups, deploys | `Authorization: Bearer <ADMIN_PASSWORD>` on every request |
 | **An account** | Tools that should only do what a role allows, such as a status monitor | Log in with email, password and two-factor code, then send the session cookie. See [Monitoring API](monitoring-api.md#log-in) |
 
-An account can only use the endpoints its role allows; others answer `403`. After 5 wrong keys, passwords or codes from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Requests with a JSON body need `Content-Type: application/json`.
+An account can only use the endpoints its role allows; others answer `403`. After 5 wrong keys, passwords or codes from one IP address in 15 minutes, requests from it get `429` for 15 minutes. Each key also has a [request limit](errors-and-limits.md#request-limits) of 1,200 a minute. Requests with a JSON body need `Content-Type: application/json`.
 
 With an account's session cookie, requests that change something (anything but `GET`) are refused with `403` when
 a browser says they came from another page (its `Origin` or `Sec-Fetch-Site` header). Only the dashboard itself

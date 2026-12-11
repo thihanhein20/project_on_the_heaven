@@ -102,6 +102,20 @@ describe("authentication", () => {
     assert.equal(r.headers.get("x-content-type-options"), "nosniff");
   });
 
+  test("a client reaching the dashboard directly can't choose its address with X-Forwarded-For", async () => {
+    // Only Caddy may say who the client is. This request comes straight to the dashboard, so the header is
+    // ignored, and Activity (like the login and request limits) sees the real address.
+    const fake = `203.0.113.${Math.floor(Math.random() * 200) + 20}`;
+    const r = await call("POST", "/api/buckets", {
+      json: { name: "x" }, headers: { Cookie: "heaven_session=none", Origin: "null", "X-Forwarded-For": fake },
+    });
+    assert.equal(r.status, 403);
+    const items: any[] = (await admin("GET", "/api/activity?limit=50")).body.items;
+    const blocked = items.find((i) => i.kind === "auth.cross_site_blocked");
+    assert.ok(blocked, "the blocked request is in Activity");
+    assert.ok(blocked.ip && blocked.ip !== fake, `recorded ${blocked.ip}, not the address the client made up`);
+  });
+
   test("only the dashboard's own pages can change things with the login cookie", async () => {
     const ok = await call("POST", "/api/login", { json: { email: ADMIN_EMAIL, password: PASSWORD } });
     const Cookie = (ok.headers.get("set-cookie") ?? "").split(";")[0];

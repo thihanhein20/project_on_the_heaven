@@ -184,6 +184,10 @@ services:
       ACTIVITY_RETENTION_DAYS: ${ACTIVITY_RETENTION_DAYS:-180}
       STORAGE_ROOT: /data/files
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+      RATE_LIMIT_PER_IP: ${RATE_LIMIT_PER_IP:-1200}
+      RATE_LIMIT_ANONYMOUS: ${RATE_LIMIT_ANONYMOUS:-300}
+      RATE_LIMIT_PER_SESSION: ${RATE_LIMIT_PER_SESSION:-600}
+      RATE_LIMIT_PER_KEY: ${RATE_LIMIT_PER_KEY:-1200}
     volumes:
       - files:/data/files
       # Which certificate the databases use (not the keys): for connection strings and loading renewals.

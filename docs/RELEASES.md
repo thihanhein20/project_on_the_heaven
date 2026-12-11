@@ -15,6 +15,21 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.24.0 · Eddy
+
+**Request limits per address, browser and key, and the client address can't be faked.**
+
+- Every request counts against its IP address (1,200 a minute, or 300 without a login or key), its
+  browser login (600) and its key (1,200, from all addresses together). Requests over a limit get `429`
+  with `Retry-After`, and the first refusal each minute is listed under Activity. `/healthz` is exempt,
+  and App Data keys keep their own per-user limits.
+- The limits are set with `RATE_LIMIT_PER_IP`, `RATE_LIMIT_ANONYMOUS`, `RATE_LIMIT_PER_SESSION` and
+  `RATE_LIMIT_PER_KEY` in `.env` (`0` turns one off).
+- The dashboard trusts `X-Forwarded-For` only from Caddy. Before, a program reaching port 8080 directly
+  (an app on the server, or an SSH tunnel) could pick its address, and so dodge the wrong-password limits
+  and change what Activity shows.
+- Docs: **Errors and limits** has a new **Request limits** section.
+
 ## v0.23.0 · Dewpoint
 
 **Databases use the dashboard's Let's Encrypt certificate, so apps can verify them.**
