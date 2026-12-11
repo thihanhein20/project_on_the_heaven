@@ -277,7 +277,7 @@ async function selectKey(key) {
   }
 }
 
-// ---------- App Data databases: the app's own collections ("App view") or MongoDB's ("Raw view") ----------
+// ---------- App Data databases: the app's own collections ("App view") or the database's ("Raw view") ----------
 /** True while showing an App Data database by the app's own collection names. */
 const inAppView = () => !!schemas.get(db?.id)?.app && store.get("explorer.appView", true);
 /** The open table is remembered per database, and separately for the App view. */
@@ -290,6 +290,7 @@ const findTable = (name) => {
 
 /** All documents the app saved in one of its collections, shaped as the app sent them, newest first. */
 function appQuery(t, owner, n = 50) {
+  if (db.engine === "postgres") return appSql(t, owner, n);
   const match = `collection: ${JSON.stringify(t.name)}, deleted: false${owner ? `, owner: ${JSON.stringify(owner)}` : ""}`;
   const meta = `{ _id: "$key", _owner: "$owner" }`; // first sets the field order, last wins over the app's own fields
   return `db.documents.aggregate([
@@ -297,6 +298,18 @@ function appQuery(t, owner, n = 50) {
   { $sort: { updatedAt: -1 } },
   { $replaceWith: { $mergeObjects: [${meta}, "$data", ${meta}] } }
 ]).limit(${n})`;
+}
+
+/** The same for a PostgreSQL app: one column per field of the app's JSON (from the sample), up to 40. */
+function appSql(t, owner, n) {
+  const lit = (v) => `'${String(v).replace(/'/g, "''")}'`;
+  const fields = t.columns.filter((c) => c.name !== "_id" && c.name !== "_owner").slice(0, 40);
+  const cols = ["key AS _id", "owner AS _owner", ...fields.map((c) => `data -> ${lit(c.name)} AS ${pgQuote(c.name)}`)];
+  return `SELECT ${cols.join(",\n       ")}
+FROM documents
+WHERE collection = ${lit(t.name)} AND NOT deleted${owner ? ` AND owner = ${lit(owner)}` : ""}
+ORDER BY updated_at DESC
+LIMIT ${n};`;
 }
 
 async function renderTablesPane(force = false) {

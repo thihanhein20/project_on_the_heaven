@@ -18,6 +18,7 @@ const BUCKET = `e2e-files-${RUN}`;
 const REDIS = `e2e_cache_${RUN}`;
 const APP = `e2e_app_${RUN}`;
 const LINK_APP = `e2e_link_${RUN}`;
+const PG_APP = `e2e_pg_${RUN}`;
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@heaven.local";
 const ROLE = `E2E role ${RUN}`;
 const MEMBER = `member-${RUN}@example.com`;
@@ -312,8 +313,10 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.click('.tabs a[href="#apps"]');
     await page.click('#apps-home [data-open="create-app-dialog"]');
     await page.fill("#app-name", APP);
+    await page.check('input[name="app-engine"][value="mongo"]');
     await page.click('#app-form button[type="submit"]');
     await page.locator("#ap-name", { hasText: APP }).waitFor();
+    await page.locator('#ap-engine[data-engine="mongo"]', { hasText: "MongoDB" }).waitFor();
     assert.equal(await page.textContent("#ap-id"), APP);
     const apiUrl = (await page.textContent("#ap-url"))!;
     assert.match(apiUrl, new RegExp(`/data/v1/${APP}$`));
@@ -356,6 +359,49 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.fill("#ap-confirm", APP);
     await page.click("#ap-delete-form button");
     await page.locator(".toast", { hasText: `Deleted app ${APP}` }).waitFor();
+    await page.locator("#apps-home").waitFor();
+  });
+
+  step("apps: a PostgreSQL app (the default) is tagged as such and its data shows as rows", async () => {
+    await page.click('.tabs a[href="#apps"]');
+    await page.locator("#apps-home").waitFor();
+    await page.click('#apps-home [data-open="create-app-dialog"]');
+    assert.ok(await page.isChecked('input[name="app-engine"][value="postgres"]'));
+    await page.fill("#app-name", PG_APP);
+    await page.click('#app-form button[type="submit"]');
+    await page.locator("#ap-name", { hasText: PG_APP }).waitFor();
+    await page.locator('#ap-engine[data-engine="postgres"]', { hasText: "PostgreSQL" }).waitFor();
+    const apiUrl = (await page.textContent("#ap-url"))!;
+
+    // The phone's code is the same as for a MongoDB app.
+    const reg = await (await fetch(`${apiUrl}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "PG phone" }) })).json();
+    const put = await fetch(`${apiUrl}/collections/expenses/e1`, {
+      method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${reg.secret}` }, body: JSON.stringify({ amount: 9.5, note: "lunch" }),
+    });
+    assert.equal(put.status, 200);
+
+    // The list tags each app with where its data is.
+    await page.click('#app-page a.back');
+    await page.locator(`#app-list a.card:has-text("${PG_APP}") .badge.engine[data-engine="postgres"]`).waitFor();
+
+    // Browse data: the App view's preview is SQL rows, one column per field.
+    await page.click(`#app-list a.card:has-text("${PG_APP}")`);
+    await page.locator(".au-row", { hasText: "PG phone" }).waitFor();
+    await page.click("#ap-browse");
+    await page.locator('#t-mode [data-mode="app"].active').waitFor();
+    await page.locator('.t-item[data-table="expenses"]').waitFor();
+    await page.locator("#t-preview table.data-grid th", { hasText: "amount" }).waitFor();
+    await page.locator("#t-preview table.data-grid td", { hasText: "9.5" }).waitFor();
+    await page.locator("#t-preview table.data-grid td", { hasText: "lunch" }).waitFor();
+    await page.click('#t-mode [data-mode="raw"]');
+    await page.locator('.t-item[data-table="documents"]').waitFor();
+    await page.click('#t-mode [data-mode="app"]');
+
+    await page.goBack();
+    await page.locator(".au-row", { hasText: "PG phone" }).waitFor();
+    await page.fill("#ap-confirm", PG_APP);
+    await page.click("#ap-delete-form button");
+    await page.locator(".toast", { hasText: `Deleted app ${PG_APP}` }).waitFor();
     await page.locator("#apps-home").waitFor();
   });
 

@@ -449,7 +449,7 @@
           <div id="apps-empty" class="empty-card" hidden>
             <span class="empty-icon"><svg class="ic"><use href="#i-apps"/></svg></span>
             <h3>No apps yet</h3>
-            <p class="muted">Create one for your iPhone app or website. It gets an App ID to put in the app, and its own private MongoDB database.</p>
+            <p class="muted">Create one for your iPhone app or website. It gets an App ID to put in the app, and its own private database (PostgreSQL or MongoDB).</p>
             <button class="primary" data-open="create-app-dialog" data-perm="apps.manage"><svg class="ic"><use href="#i-plus"/></svg>New app</button>
           </div>
           <p id="apps-error" class="error" role="alert"></p>
@@ -460,6 +460,7 @@
             <a href="#apps" class="back"><svg class="ic"><use href="#i-back"/></svg>Apps</a>
             <div class="title-row">
               <h1 id="ap-name"></h1>
+              <span id="ap-engine" class="badge engine"></span>
               <span id="ap-open" class="badge"></span>
               <span id="ap-paused" class="status paused" hidden></span>
             </div>
@@ -730,7 +731,13 @@
       <label class="field-label" for="app-name">App ID</label>
       <input id="app-name" placeholder="expenses" pattern="[a-z][a-z0-9_]{1,29}" required
              title="2-30 characters: lowercase letters, digits and _, starting with a letter" />
-      <p class="hint">Lowercase letters, digits and <code>_</code>. It's in the API address, and the data goes in a MongoDB database <code>app_&lt;id&gt;</code>.</p>
+      <p class="hint">Lowercase letters, digits and <code>_</code>. It's in the API address, and the data goes in a database <code>app_&lt;id&gt;</code>.</p>
+      <label class="field-label">Storage</label>
+      <div class="engine-choice two">
+        <label><input type="radio" name="app-engine" value="postgres" checked /><span><b>PostgreSQL</b><small>JSON rows you can query with SQL</small></span></label>
+        <label><input type="radio" name="app-engine" value="mongo" /><span><b>MongoDB</b><small>JSON documents, mongosh queries</small></span></label>
+      </div>
+      <p class="hint">Your app's code is the same for both. You can't change it later.</p>
       <p id="app-create-error" class="error" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="ghost" data-close>Cancel</button>

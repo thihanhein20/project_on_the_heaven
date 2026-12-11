@@ -3,7 +3,7 @@ import { z } from "zod";
 import { can, grantToRole, type Permission, type Principal } from "./accounts.js";
 import { record } from "./activity.js";
 import {
-  APP_NAME, type AppRecord, appForRequest, appStats, changesSince, checkDocument, COLLECTION_NAME, countAppUsers, createAppUser,
+  APP_ENGINES, APP_NAME, type AppEngine, type AppRecord, appForRequest, appStats, changesSince, checkDocument, COLLECTION_NAME, countAppUsers, createAppUser,
   DEFAULT_LIMITS, deleteAppRecord, deleteDocument, deleteUserData, DOCUMENT_ID, documentBytes, forgetAppClient, getApp, getAppByName, setAppPaused,
   getAppUser, getDocument, insertApp, LIMIT_CEILINGS, listApps, listAppUsers, listDocuments, noteRequest, prepareAppDatabase, putDocument,
   QuotaError, setUserBlocked, updateApp, userForSecret, Window, type AppUser,
@@ -14,14 +14,15 @@ import { engines } from "./engines/index.js";
 import { deleteDatabase, findDatabase, insertDatabase } from "./meta.js";
 import { checkDatabase, forgetHealth } from "./monitor.js";
 
-/** An app's data lives in the MongoDB database app_<name>. */
+/** An app's data lives in the database app_<name> (MongoDB or PostgreSQL). */
 const databaseName = (app: string) => `app_${app}`;
+const engineLabel: Record<AppEngine, string> = { mongo: "MongoDB", postgres: "PostgreSQL" };
 
 export const canApp = (p: Principal, perm: Permission, app: AppRecord) => can(p, perm) && (p.scopeAll || p.databases.has(app.databaseId));
 
 function appView(app: AppRecord, baseUrl: string, stats?: { users: number; bytes: number; documents: number; requests: number; activeDay: number }) {
   return {
-    id: app.id, name: app.name, databaseId: app.databaseId, createdAt: app.createdAt, registrationOpen: app.registrationOpen,
+    id: app.id, name: app.name, databaseId: app.databaseId, engine: app.engine, createdAt: app.createdAt, registrationOpen: app.registrationOpen,
     paused: app.pausedAt !== null, pausedAt: app.pausedAt,
     limits: { maxUsers: app.maxUsers, maxBytesPerUser: app.maxBytesPerUser, maxDocBytes: app.maxDocBytes, requestsPerMinute: app.requestsPerMinute },
     apiUrl: `${baseUrl}/data/v1/${app.name}`,
@@ -190,7 +191,7 @@ async function registerDataApi(app: FastifyInstance) {
         const t = docTarget(req, reply);
         if (!t) return;
         const app = req.appRecord!;
-        const problem = checkDocument(req.body);
+        const problem = checkDocument(req.body, app.engine);
         if (problem) return err(reply, 400, problem);
         const body = req.body as Record<string, unknown>;
         if (documentBytes(body) > app.maxDocBytes) return err(reply, 413, `Documents can be at most ${Math.round(app.maxDocBytes / 1024)} KB`);
@@ -250,35 +251,38 @@ async function registerDashboardApi(app: FastifyInstance) {
     api.post("/api/apps", { preHandler: need("apps.manage") }, async (req, reply) => {
       const body = z.object({
         name: z.string().regex(APP_NAME, "Use 2-30 characters: lowercase letters, digits and _, starting with a letter"),
+        // MongoDB when left out, as before PostgreSQL was offered.
+        engine: z.enum(APP_ENGINES as [AppEngine, ...AppEngine[]], { message: 'engine is "mongo" or "postgres"' }).default("mongo"),
       }).safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? "Invalid input" });
-      const { name } = body.data;
+      const { name, engine } = body.data;
       const dbName = databaseName(name);
       if (await getAppByName(name)) return reply.code(409).send({ error: `An app named "${name}" already exists` });
-      if (await findDatabase("mongo", dbName)) return reply.code(409).send({ error: `A MongoDB database named "${dbName}" already exists` });
+      if (await findDatabase(engine, dbName)) return reply.code(409).send({ error: `A ${engineLabel[engine]} database named "${dbName}" already exists` });
 
       const username = `${dbName}_user`;
       const password = generatePassword();
       try {
-        await engines.mongo.create(dbName, username, password);
+        await engines[engine].create(dbName, username, password);
       } catch (e) {
         await record({ kind: "app.create_failed", level: "error", target: name, ip: req.ip, actor: actorOf(req),
           message: `Could not create app ${name}: ${(e as Error).message}` });
         return reply.code(500).send({ error: `Could not create the app's database: ${(e as Error).message}` });
       }
-      let created: AppRecord;
+      let created: AppRecord | undefined;
+      let dbId: string | undefined;
       try {
-        const db = await insertDatabase({ name: dbName, engine: "mongo", username, passwordEnc: encrypt(password) });
-        try {
-          created = await insertApp(name, db.id);
-        } catch (e) {
-          await deleteDatabase(db.id);
-          throw e;
-        }
+        const db = await insertDatabase({ name: dbName, engine, username, passwordEnc: encrypt(password) });
+        dbId = db.id;
+        created = await insertApp(name, db.id);
         await prepareAppDatabase(created);
         void checkDatabase(db).catch(() => {});
       } catch (e) {
-        await engines.mongo.drop(dbName, username).catch(() => {});
+        // Leave nothing half made: no app, no database record, no database.
+        if (dbId) await forgetAppClient(dbId).catch(() => {});
+        if (created) await deleteAppRecord(created.id).catch(() => {});
+        if (dbId) await deleteDatabase(dbId).catch(() => {});
+        await engines[engine].drop(dbName, username).catch(() => {});
         throw e;
       }
       // Someone whose role covers only some databases can still see the app they just made.
@@ -288,7 +292,7 @@ async function registerDashboardApi(app: FastifyInstance) {
         p.databases.add(created.databaseId);
       }
       await record({ kind: "app.created", target: name, ip: req.ip, actor: actorOf(req),
-        message: `Created app ${name} (its data is in the MongoDB database ${dbName})` });
+        message: `Created app ${name} (its data is in the ${engineLabel[engine]} database ${dbName})`, details: { engine } });
       return reply.code(201).send(appView(created, baseUrlOf(req)));
     });
 
@@ -341,8 +345,8 @@ async function registerDashboardApi(app: FastifyInstance) {
       if (confirm !== found.name) return reply.code(400).send({ error: "Type the app name to confirm deletion" });
       const dbName = databaseName(found.name);
       await forgetAppClient(found.databaseId);
-      await engines.mongo.forget(found.databaseId);
-      await engines.mongo.drop(dbName, `${dbName}_user`);
+      await engines[found.engine].forget(found.databaseId);
+      await engines[found.engine].drop(dbName, `${dbName}_user`);
       await deleteAppRecord(found.id); // its users go with it
       await deleteDatabase(found.databaseId);
       forgetHealth(found.databaseId);

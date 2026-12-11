@@ -124,12 +124,12 @@ A bucket looks like this:
 
 ## Apps
 
-Apps for [App Data](app-data.md). Each app's data is in its own MongoDB database, `app_<name>`, which appears on the Databases page but can only be deleted here.
+Apps for [App Data](app-data.md). Each app's data is in its own database, `app_<name>` (PostgreSQL or MongoDB), which appears on the Databases page but can only be deleted here. Each app's `engine` says which.
 
 | Method | Path | Does |
 |---|---|---|
 | `GET` | `/api/apps` | List apps with their users, documents and storage |
-| `POST` | `/api/apps` | Create one: `{"name": "expenses"}`. 2 to 30 characters: `a`-`z`, `0`-`9` and `_`, starting with a letter |
+| `POST` | `/api/apps` | Create one: `{"name": "expenses", "engine": "postgres"}`. The name has 2 to 30 characters: `a`-`z`, `0`-`9` and `_`, starting with a letter. `engine` is `postgres` or `mongo`, and `mongo` when left out |
 | `GET` | `/api/apps/<id>` | One app, with its API URL, limits, defaults and highest allowed limits |
 | `PATCH` | `/api/apps/<id>` | `{"registrationOpen": false}` and/or `{"limits": {"maxUsers": 5, "maxBytesPerUser": 52428800, "maxDocBytes": 262144, "requestsPerMinute": 120}}` |
 | `GET` | `/api/apps/<id>/users?limit=50&offset=0` | Users, most recently active first: `{"users": [...], "total": 3}` |

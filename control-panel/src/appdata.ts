@@ -1,7 +1,8 @@
 /**
  * App Data: a small backend for phone apps and websites, so they never hold a database password.
  *
- *  - Each app has its own MongoDB database (app_<name>), listed on the Databases page like any other.
+ *  - Each app has its own database (app_<name>), listed on the Databases page like any other: MongoDB,
+ *    or PostgreSQL (documents as JSONB rows). The app's API is the same for both.
  *  - Each user of an app is a random secret key, created by the app on first launch (POST .../register).
  *    Heaven keeps only its SHA-256 hash, in the metadata database.
  *  - Every document belongs to the user who wrote it. The API only ever reads and writes the caller's own.
@@ -9,9 +10,11 @@
  *    and sync several devices (deleted documents are kept as small markers for that).
  */
 import { BSON, type Collection, MongoClient } from "mongodb";
+import pg from "pg";
 import { config } from "./config.js";
 import { decrypt, randomToken, sha256 } from "./crypto.js";
 import { type DatabaseRecord, getDatabase, meta } from "./meta.js";
+import { guardPool } from "./pg-errors.js";
 
 // ---------- metadata (PostgreSQL) ----------
 
@@ -54,10 +57,16 @@ export interface AppLimits {
   requestsPerMinute: number;
 }
 
+/** Where an app's documents live. Apps made before PostgreSQL was offered are all MongoDB. */
+export type AppEngine = "mongo" | "postgres";
+export const APP_ENGINES: readonly AppEngine[] = ["mongo", "postgres"];
+
 export interface AppRecord extends AppLimits {
   id: string;
   name: string;
   databaseId: string;
+  /** The engine of the app's database (from the databases table, so it can't disagree with it). */
+  engine: AppEngine;
   registrationOpen: boolean;
   createdAt: Date;
   /** When it was paused; null while it runs normally. */
@@ -70,24 +79,29 @@ export const LIMIT_CEILINGS: AppLimits = { maxUsers: 1_000_000, maxBytesPerUser:
 
 function toApp(r: any): AppRecord {
   return {
-    id: r.id, name: r.name, databaseId: r.database_id, registrationOpen: r.registration_open, createdAt: r.created_at,
+    id: r.id, name: r.name, databaseId: r.database_id, engine: r.engine === "postgres" ? "postgres" : "mongo",
+    registrationOpen: r.registration_open, createdAt: r.created_at,
     pausedAt: r.paused_at ?? null,
     maxUsers: r.max_users, maxBytesPerUser: Number(r.max_bytes_per_user), maxDocBytes: r.max_doc_bytes, requestsPerMinute: r.requests_per_minute,
   };
 }
 
+/** Every app column, plus the engine of its database. */
+const APP_SELECT = "SELECT apps.*, d.engine FROM apps JOIN databases d ON d.id = apps.database_id";
+const RETURNING = "RETURNING *, (SELECT engine FROM databases WHERE id = apps.database_id) AS engine";
+
 export async function listApps(): Promise<AppRecord[]> {
-  const { rows } = await meta.query("SELECT * FROM apps ORDER BY created_at");
+  const { rows } = await meta.query(`${APP_SELECT} ORDER BY apps.created_at`);
   return rows.map(toApp);
 }
 
 export async function getApp(id: string): Promise<AppRecord | null> {
-  const { rows } = await meta.query("SELECT * FROM apps WHERE id = $1", [id]);
+  const { rows } = await meta.query(`${APP_SELECT} WHERE apps.id = $1`, [id]);
   return rows[0] ? toApp(rows[0]) : null;
 }
 
 export async function getAppByName(name: string): Promise<AppRecord | null> {
-  const { rows } = await meta.query("SELECT * FROM apps WHERE name = $1", [name]);
+  const { rows } = await meta.query(`${APP_SELECT} WHERE apps.name = $1`, [name]);
   return rows[0] ? toApp(rows[0]) : null;
 }
 
@@ -98,12 +112,12 @@ export async function appsByDatabase(): Promise<Map<string, { id: string; name: 
 }
 
 export async function appUsingDatabase(databaseId: string): Promise<AppRecord | null> {
-  const { rows } = await meta.query("SELECT * FROM apps WHERE database_id = $1", [databaseId]);
+  const { rows } = await meta.query(`${APP_SELECT} WHERE apps.database_id = $1`, [databaseId]);
   return rows[0] ? toApp(rows[0]) : null;
 }
 
 export async function insertApp(name: string, databaseId: string): Promise<AppRecord> {
-  const { rows } = await meta.query("INSERT INTO apps (name, database_id) VALUES ($1, $2) RETURNING *", [name, databaseId]);
+  const { rows } = await meta.query(`INSERT INTO apps (name, database_id) VALUES ($1, $2) ${RETURNING}`, [name, databaseId]);
   return toApp(rows[0]);
 }
 
@@ -112,7 +126,7 @@ export async function updateApp(id: string, patch: Partial<AppLimits> & { regist
     `UPDATE apps SET registration_open = COALESCE($2, registration_open), max_users = COALESCE($3, max_users),
        max_bytes_per_user = COALESCE($4, max_bytes_per_user), max_doc_bytes = COALESCE($5, max_doc_bytes),
        requests_per_minute = COALESCE($6, requests_per_minute)
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 ${RETURNING}`,
     [id, patch.registrationOpen ?? null, patch.maxUsers ?? null, patch.maxBytesPerUser ?? null, patch.maxDocBytes ?? null, patch.requestsPerMinute ?? null],
   );
   appCache.clear();
@@ -121,7 +135,7 @@ export async function updateApp(id: string, patch: Partial<AppLimits> & { regist
 
 export async function setAppPaused(id: string, paused: boolean): Promise<AppRecord | null> {
   const { rows } = await meta.query(
-    "UPDATE apps SET paused_at = CASE WHEN $2 THEN coalesce(paused_at, now()) ELSE NULL END WHERE id = $1 RETURNING *",
+    `UPDATE apps SET paused_at = CASE WHEN $2 THEN coalesce(paused_at, now()) ELSE NULL END WHERE id = $1 ${RETURNING}`,
     [id, paused],
   );
   appCache.clear(); // the data API sees it at once
@@ -251,17 +265,22 @@ const MAX_DEPTH = 32;
 
 /**
  * A document's content: a JSON object whose keys don't start with "$" or contain "." (MongoDB treats
- * those specially). Returns an error message, or null when it is fine.
+ * those specially; the rule is the same for PostgreSQL apps, so an app works on either). Returns an
+ * error message, or null when it is fine.
  */
-export function checkDocument(data: unknown): string | null {
+export function checkDocument(data: unknown, engine: AppEngine = "mongo"): string | null {
   if (data === null || typeof data !== "object" || Array.isArray(data)) return "The body must be a JSON object";
+  // PostgreSQL's jsonb can't hold the character U+0000 anywhere.
+  const nul = engine === "postgres" ? (t: string) => t.includes("\u0000") : () => false;
   const walk = (v: unknown, depth: number): string | null => {
     if (depth > MAX_DEPTH) return `Documents can be nested at most ${MAX_DEPTH} levels deep`;
+    if (typeof v === "string" && nul(v)) return "Text can't contain the character \\u0000";
     if (Array.isArray(v)) {
       for (const x of v) { const e = walk(x, depth + 1); if (e) return e; }
     } else if (v && typeof v === "object") {
       for (const [k, x] of Object.entries(v)) {
         if (k.startsWith("$") || k.includes(".")) return `Field names can't start with "$" or contain "." (${JSON.stringify(k).slice(0, 60)})`;
+        if (nul(k)) return "Field names can't contain the character \\u0000";
         const e = walk(x, depth + 1);
         if (e) return e;
       }
@@ -273,7 +292,7 @@ export function checkDocument(data: unknown): string | null {
 
 export const documentBytes = (data: object): number => BSON.calculateObjectSize(data);
 
-// ---------- documents (MongoDB) ----------
+// ---------- documents ----------
 
 interface StoredDoc {
   owner: string;
@@ -301,24 +320,81 @@ const view = (d: StoredDoc): DocView => ({
   collection: d.collection, id: d.key, data: d.deleted ? null : d.data, deleted: d.deleted, seq: d.seq, createdAt: d.createdAt, updatedAt: d.updatedAt,
 });
 
+/**
+ * Where one app's documents are kept. Both engines store the same thing: one record per (owner,
+ * collection, key) with the app's JSON in `data`, and a counter per owner in `sequences`.
+ */
+interface DocStore {
+  /** Tables / indexes for a new app. */
+  prepare(): Promise<void>;
+  /** The record, deleted or not. */
+  find(owner: string, collection: string, key: string): Promise<StoredDoc | null>;
+  save(owner: string, collection: string, key: string, data: Record<string, unknown>, bytes: number, seq: number, now: Date): Promise<StoredDoc>;
+  markDeleted(owner: string, collection: string, key: string, seq: number, now: Date): Promise<StoredDoc>;
+  nextSeq(owner: string): Promise<number>;
+  /** Up to `limit` live documents of one collection with keys after `after`, by key. */
+  list(owner: string, collection: string, limit: number, after?: string): Promise<StoredDoc[]>;
+  /** Up to `limit` records with a sequence number above `since`, oldest first. */
+  changes(owner: string, since: number, limit: number): Promise<StoredDoc[]>;
+  deleteOwner(owner: string): Promise<void>;
+}
+
+// --- MongoDB: collections `documents` and `sequences` ---
+
 /** One client per app database, logged in as that database's own user (not the root account). */
 const clients = new Map<string, { client: MongoClient; passwordEnc: string }>();
 
-async function store(app: AppRecord): Promise<{ docs: Collection<StoredDoc>; seqs: Collection<{ _id: string; seq: number }> }> {
-  const db = await getDatabase(app.databaseId);
-  if (!db) throw new Error(`The database of app ${app.name} is missing`);
+function mongoStore(db: DatabaseRecord): DocStore {
   let entry = clients.get(db.id);
   if (!entry || entry.passwordEnc !== db.passwordEnc) {
     // New, or the password was rotated on the Databases page: reconnect with the current one.
-    await entry?.client.close().catch(() => {});
-    entry = { client: connect(db), passwordEnc: db.passwordEnc };
+    void entry?.client.close().catch(() => {});
+    entry = { client: connectMongo(db), passwordEnc: db.passwordEnc };
     clients.set(db.id, entry);
   }
   const mdb = entry.client.db(db.name);
-  return { docs: mdb.collection<StoredDoc>("documents"), seqs: mdb.collection("sequences") };
+  const docs: Collection<StoredDoc> = mdb.collection<StoredDoc>("documents");
+  const seqs: Collection<{ _id: string; seq: number }> = mdb.collection("sequences");
+  return {
+    async prepare() {
+      await docs.createIndex({ owner: 1, collection: 1, key: 1 }, { unique: true, name: "owner_collection_key" });
+      await docs.createIndex({ owner: 1, seq: 1 }, { name: "owner_seq" });
+    },
+    find: (owner, collection, key) => docs.findOne({ owner, collection, key }),
+    async save(owner, collection, key, data, bytes, seq, now) {
+      const doc = await docs.findOneAndUpdate(
+        { owner, collection, key },
+        { $set: { data, bytes, seq, deleted: false, updatedAt: now }, $setOnInsert: { createdAt: now } },
+        { upsert: true, returnDocument: "after" },
+      );
+      return doc!;
+    },
+    async markDeleted(owner, collection, key, seq, now) {
+      const doc = await docs.findOneAndUpdate(
+        { owner, collection, key },
+        { $set: { data: null, bytes: 0, seq, deleted: true, updatedAt: now } },
+        { returnDocument: "after" },
+      );
+      return doc!;
+    },
+    async nextSeq(owner) {
+      const r = await seqs.findOneAndUpdate({ _id: owner }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
+      return r!.seq;
+    },
+    list(owner, collection, limit, after) {
+      const filter: Record<string, unknown> = { owner, collection, deleted: false };
+      if (after) filter.key = { $gt: after };
+      return docs.find(filter).sort({ key: 1 }).limit(limit).toArray();
+    },
+    changes: (owner, since, limit) => docs.find({ owner, seq: { $gt: since } }).sort({ seq: 1 }).limit(limit).toArray(),
+    async deleteOwner(owner) {
+      await docs.deleteMany({ owner });
+      await seqs.deleteOne({ _id: owner });
+    },
+  };
 }
 
-function connect(db: DatabaseRecord): MongoClient {
+function connectMongo(db: DatabaseRecord): MongoClient {
   const auth = `${encodeURIComponent(db.username)}:${encodeURIComponent(decrypt(db.passwordEnc))}`;
   return new MongoClient(`mongodb://${auth}@${config.mongo.host}:${config.mongo.port}/?authSource=${db.name}`, {
     maxPoolSize: 5,
@@ -327,22 +403,147 @@ function connect(db: DatabaseRecord): MongoClient {
   });
 }
 
+// --- PostgreSQL: tables `documents` (the app's JSON in a jsonb column) and `sequences` ---
+
+/** One pool per app database, logged in as that database's own user (not the superuser). */
+const pools = new Map<string, { pool: pg.Pool; passwordEnc: string }>();
+
+/**
+ * The tables of a PostgreSQL app. Keys and collection names sort byte by byte (COLLATE "C"), as in
+ * MongoDB, so pages of a collection come in the same order on both engines.
+ */
+export const POSTGRES_APP_TABLES = `
+  CREATE TABLE IF NOT EXISTS documents (
+    owner      uuid NOT NULL,
+    collection text COLLATE "C" NOT NULL,
+    key        text COLLATE "C" NOT NULL,
+    data       jsonb,
+    bytes      integer NOT NULL,
+    seq        bigint NOT NULL,
+    deleted    boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    PRIMARY KEY (owner, collection, key)
+  );
+  CREATE INDEX IF NOT EXISTS documents_owner_seq ON documents (owner, seq);
+  CREATE TABLE IF NOT EXISTS sequences (
+    owner uuid PRIMARY KEY,
+    seq   bigint NOT NULL
+  );`;
+
+const fromRow = (r: any): StoredDoc => ({
+  owner: r.owner, collection: r.collection, key: r.key, data: r.data, bytes: r.bytes, seq: Number(r.seq),
+  deleted: r.deleted, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+
+function postgresStore(db: DatabaseRecord): DocStore {
+  let entry = pools.get(db.id);
+  if (!entry || entry.passwordEnc !== db.passwordEnc) {
+    void entry?.pool.end().catch(() => {});
+    const pool = new pg.Pool({
+      host: config.postgres.host,
+      port: config.postgres.port,
+      user: db.username,
+      password: decrypt(db.passwordEnc),
+      database: db.name,
+      max: 5,
+      connectionTimeoutMillis: 10_000,
+      application_name: "heaven-app-data",
+      ssl: config.postgres.ssl ? { rejectUnauthorized: false } : undefined,
+    });
+    // A rotated password or a restart ends idle connections: the next request opens new ones.
+    guardPool(pool, `app data ${db.name}`, "debug");
+    entry = { pool, passwordEnc: db.passwordEnc };
+    pools.set(db.id, entry);
+  }
+  const { pool } = entry;
+  const one = async (sql: string, params: unknown[]) => {
+    const { rows } = await pool.query(sql, params);
+    return rows[0] ? fromRow(rows[0]) : null;
+  };
+  return {
+    async prepare() {
+      await pool.query(POSTGRES_APP_TABLES);
+    },
+    find: (owner, collection, key) => one("SELECT * FROM documents WHERE owner = $1 AND collection = $2 AND key = $3", [owner, collection, key]),
+    async save(owner, collection, key, data, bytes, seq, now) {
+      return (await one(
+        `INSERT INTO documents (owner, collection, key, data, bytes, seq, deleted, created_at, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, false, $7, $7)
+         ON CONFLICT (owner, collection, key) DO UPDATE
+           SET data = EXCLUDED.data, bytes = EXCLUDED.bytes, seq = EXCLUDED.seq, deleted = false, updated_at = EXCLUDED.updated_at
+         RETURNING *`,
+        [owner, collection, key, JSON.stringify(data), bytes, seq, now],
+      ))!;
+    },
+    async markDeleted(owner, collection, key, seq, now) {
+      return (await one(
+        `UPDATE documents SET data = NULL, bytes = 0, seq = $4, deleted = true, updated_at = $5
+         WHERE owner = $1 AND collection = $2 AND key = $3 RETURNING *`,
+        [owner, collection, key, seq, now],
+      ))!;
+    },
+    async nextSeq(owner) {
+      const { rows } = await pool.query(
+        "INSERT INTO sequences (owner, seq) VALUES ($1, 1) ON CONFLICT (owner) DO UPDATE SET seq = sequences.seq + 1 RETURNING seq",
+        [owner],
+      );
+      return Number(rows[0].seq);
+    },
+    async list(owner, collection, limit, after) {
+      const { rows } = await pool.query(
+        `SELECT * FROM documents WHERE owner = $1 AND collection = $2 AND NOT deleted AND ($3::text IS NULL OR key > $3)
+         ORDER BY key LIMIT $4`,
+        [owner, collection, after ?? null, limit],
+      );
+      return rows.map(fromRow);
+    },
+    async changes(owner, since, limit) {
+      const { rows } = await pool.query("SELECT * FROM documents WHERE owner = $1 AND seq > $2 ORDER BY seq LIMIT $3", [owner, since, limit]);
+      return rows.map(fromRow);
+    },
+    async deleteOwner(owner) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("DELETE FROM documents WHERE owner = $1", [owner]);
+        await client.query("DELETE FROM sequences WHERE owner = $1", [owner]);
+        await client.query("COMMIT");
+      } catch (e) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function store(app: AppRecord): Promise<DocStore> {
+  const db = await getDatabase(app.databaseId);
+  if (!db) throw new Error(`The database of app ${app.name} is missing`);
+  return db.engine === "postgres" ? postgresStore(db) : mongoStore(db);
+}
+
 export async function forgetAppClient(databaseId: string): Promise<void> {
   const entry = clients.get(databaseId);
   clients.delete(databaseId);
   await entry?.client.close().catch(() => {});
+  const p = pools.get(databaseId);
+  pools.delete(databaseId);
+  await p?.pool.end().catch(() => {});
 }
 
 export async function closeAppClients(): Promise<void> {
   await Promise.allSettled([...clients.values()].map((c) => c.client.close()));
+  await Promise.allSettled([...pools.values()].map((p) => p.pool.end()));
   clients.clear();
+  pools.clear();
 }
 
-/** Indexes for a new app's database. */
+/** Indexes (MongoDB) or tables (PostgreSQL) for a new app's database. */
 export async function prepareAppDatabase(app: AppRecord): Promise<void> {
-  const { docs } = await store(app);
-  await docs.createIndex({ owner: 1, collection: 1, key: 1 }, { unique: true, name: "owner_collection_key" });
-  await docs.createIndex({ owner: 1, seq: 1 }, { name: "owner_seq" });
+  await (await store(app)).prepare();
 }
 
 /**
@@ -361,84 +562,64 @@ async function serially<T>(owner: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function nextSeq(seqs: Collection<{ _id: string; seq: number }>, owner: string): Promise<number> {
-  const r = await seqs.findOneAndUpdate({ _id: owner }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
-  return r!.seq;
-}
-
 export class QuotaError extends Error {}
 
 export async function putDocument(app: AppRecord, user: AppUser, collection: string, key: string, data: Record<string, unknown>): Promise<DocView> {
   const bytes = documentBytes(data);
-  const { docs, seqs } = await store(app);
+  const docs = await store(app);
   return serially(user.id, async () => {
-    const old = await docs.findOne({ owner: user.id, collection, key }, { projection: { bytes: 1, deleted: 1 } });
+    const old = await docs.find(user.id, collection, key);
     const oldBytes = old && !old.deleted ? old.bytes : 0;
     const { rows } = await meta.query("SELECT bytes FROM app_users WHERE id = $1", [user.id]);
     const used = Number(rows[0]?.bytes ?? 0);
     if (used - oldBytes + bytes > app.maxBytesPerUser) {
       throw new QuotaError(`Storage limit reached: each user can store ${Math.round(app.maxBytesPerUser / 1024)} KB in this app`);
     }
-    const seq = await nextSeq(seqs, user.id);
-    const now = new Date();
-    const doc = await docs.findOneAndUpdate(
-      { owner: user.id, collection, key },
-      { $set: { data, bytes, seq, deleted: false, updatedAt: now }, $setOnInsert: { createdAt: now } },
-      { upsert: true, returnDocument: "after" },
-    );
+    const seq = await docs.nextSeq(user.id);
+    const doc = await docs.save(user.id, collection, key, data, bytes, seq, new Date());
     await adjustUsage(user.id, bytes - oldBytes, old && !old.deleted ? 0 : 1);
-    return view(doc!);
+    return view(doc);
   });
 }
 
 export async function getDocument(app: AppRecord, user: AppUser, collection: string, key: string): Promise<DocView | null> {
-  const { docs } = await store(app);
-  const d = await docs.findOne({ owner: user.id, collection, key, deleted: false });
-  return d ? view(d) : null;
+  const d = await (await store(app)).find(user.id, collection, key);
+  return d && !d.deleted ? view(d) : null;
 }
 
 /** Marks the document deleted (so other devices learn about it). Returns null if it never existed. */
 export async function deleteDocument(app: AppRecord, user: AppUser, collection: string, key: string): Promise<DocView | null> {
-  const { docs, seqs } = await store(app);
+  const docs = await store(app);
   return serially(user.id, async () => {
-    const old = await docs.findOne({ owner: user.id, collection, key }, { projection: { bytes: 1, deleted: 1 } });
+    const old = await docs.find(user.id, collection, key);
     if (!old) return null;
-    if (old.deleted) return view((await docs.findOne({ owner: user.id, collection, key }))!);
-    const seq = await nextSeq(seqs, user.id);
-    const doc = await docs.findOneAndUpdate(
-      { owner: user.id, collection, key },
-      { $set: { data: null, bytes: 0, seq, deleted: true, updatedAt: new Date() } },
-      { returnDocument: "after" },
-    );
+    if (old.deleted) return view(old);
+    const seq = await docs.nextSeq(user.id);
+    const doc = await docs.markDeleted(user.id, collection, key, seq, new Date());
     await adjustUsage(user.id, -old.bytes, -1);
-    return view(doc!);
+    return view(doc);
   });
 }
 
 /** The caller's documents in one collection, ordered by id. `after` continues from the previous page. */
 export async function listDocuments(app: AppRecord, user: AppUser, collection: string, limit: number, after?: string): Promise<{ documents: DocView[]; next: string | null }> {
-  const { docs } = await store(app);
-  const filter: Record<string, unknown> = { owner: user.id, collection, deleted: false };
-  if (after) filter.key = { $gt: after };
-  const found = await docs.find(filter).sort({ key: 1 }).limit(limit + 1).toArray();
+  const found = await (await store(app)).list(user.id, collection, limit + 1, after);
   const page = found.slice(0, limit);
   return { documents: page.map(view), next: found.length > limit ? page[page.length - 1].key : null };
 }
 
 /** Everything the caller wrote or deleted after sequence number `since`, oldest first. */
 export async function changesSince(app: AppRecord, user: AppUser, since: number, limit: number): Promise<{ changes: DocView[]; cursor: number; more: boolean }> {
-  const { docs } = await store(app);
-  const found = await docs.find({ owner: user.id, seq: { $gt: since } }).sort({ seq: 1 }).limit(limit + 1).toArray();
+  const found = await (await store(app)).changes(user.id, since, limit + 1);
   const page = found.slice(0, limit);
   return { changes: page.map(view), cursor: page.length ? page[page.length - 1].seq : since, more: found.length > limit };
 }
 
 /** Removes a user and everything they stored. */
 export async function deleteUserData(app: AppRecord, userId: string): Promise<void> {
-  const { docs, seqs } = await store(app);
+  const docs = await store(app);
   await serially(userId, async () => {
-    await docs.deleteMany({ owner: userId });
-    await seqs.deleteOne({ _id: userId });
+    await docs.deleteOwner(userId);
     await meta.query("DELETE FROM app_users WHERE id = $1", [userId]);
   });
   pendingSeen.delete(userId);
