@@ -15,6 +15,23 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.25.0 · Fog
+
+**Apps can keep their data in PostgreSQL.**
+
+- **New app** asks where the app's data goes: PostgreSQL (the default) or MongoDB. The API and the app's code are
+  the same for both. A PostgreSQL app keeps its documents as rows of `documents`, with the JSON in a `jsonb` column,
+  so you can query them with SQL.
+- Existing apps stay on MongoDB, unchanged: nothing is moved or migrated. Every app is tagged **MongoDB** or
+  **PostgreSQL** on the Apps page and its own page.
+- **Browse data** shows a PostgreSQL app's collections, fields and users like a MongoDB app's, with the preview as
+  SQL rows.
+- The Management API takes `"engine": "postgres"` or `"mongo"` when creating an app, and is `mongo` when left out,
+  as before. Apps list their `engine`.
+- If creating an app fails part way, nothing is left behind (before, a failure while preparing the database could
+  leave the app listed).
+- Docs: **App Data** has a new section, *PostgreSQL or MongoDB*.
+
 ## v0.24.0 · Eddy
 
 **Request limits per address, browser and key, and the client address can't be faked.**

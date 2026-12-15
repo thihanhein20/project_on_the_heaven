@@ -21,6 +21,10 @@ function ago(date) {
 
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
+/** Where the app's data is kept: apps made before PostgreSQL was offered are MongoDB. */
+const ENGINE_LABEL = { mongo: "MongoDB", postgres: "PostgreSQL" };
+const engineBadge = (engine) => `<span class="badge engine" data-engine="${esc(engine)}" title="Its data is in a ${ENGINE_LABEL[engine] ?? engine} database">${ENGINE_LABEL[engine] ?? esc(engine)}</span>`;
+
 export async function showApps(parts) {
   if (!parts[0]) {
     current = null;
@@ -63,7 +67,7 @@ async function loadApps() {
     <a class="card${a.paused ? " is-paused" : ""}" href="#apps/${a.id}">
       <div class="card-top">
         <span class="engine-mark app"><svg class="ic"><use href="#i-apps"/></svg></span>
-        <span class="card-title"><span class="card-name">${esc(a.name)}</span><span class="card-sub">Created ${new Date(a.createdAt).toLocaleDateString()}</span></span>
+        <span class="card-title"><span class="card-name">${esc(a.name)}</span><span class="card-sub">${engineBadge(a.engine)} Created ${new Date(a.createdAt).toLocaleDateString()}</span></span>
         ${a.paused ? `<span class="status paused">paused</span>` : `<span class="badge${a.registrationOpen ? "" : " closed"}">${a.registrationOpen ? "Open" : "Closed"}</span>`}
       </div>
       <div class="card-metric"><span class="card-latency">${a.stats.users.toLocaleString()}</span><span class="muted small">${a.stats.users === 1 ? "user" : "users"}</span></div>
@@ -75,10 +79,11 @@ $("app-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("app-create-error").textContent = "";
   try {
-    const a = await api("/api/apps", { method: "POST", body: { name: $("app-name").value.trim() } });
+    const engine = document.querySelector('input[name="app-engine"]:checked').value;
+    const a = await api("/api/apps", { method: "POST", body: { name: $("app-name").value.trim(), engine } });
     $("app-name").value = "";
     $("create-app-dialog").close();
-    toast(`Created app ${a.name}`);
+    toast(`Created app ${a.name} (${ENGINE_LABEL[a.engine]})`);
     location.hash = `apps/${a.id}`;
   } catch (err) {
     $("app-create-error").textContent = err.message;
@@ -97,6 +102,9 @@ async function loadApp(id, withForm) {
   if ($("app-page").hidden || location.hash.split("/")[1] !== id) return; // navigated away meanwhile
   current = app;
   $("ap-name").textContent = app.name;
+  $("ap-engine").dataset.engine = app.engine;
+  $("ap-engine").textContent = ENGINE_LABEL[app.engine] ?? app.engine;
+  $("ap-engine").title = `Its data is in the ${ENGINE_LABEL[app.engine] ?? app.engine} database app_${app.name}`;
   $("ap-open").textContent = app.registrationOpen ? "Open to new users" : "Closed to new users";
   $("ap-open").className = `badge${app.registrationOpen ? "" : " closed"}`;
   $("ap-paused").hidden = !app.paused;

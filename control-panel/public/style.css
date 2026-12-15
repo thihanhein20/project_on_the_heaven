@@ -408,6 +408,8 @@ dialog.modal input:not([type]), dialog.modal input[type="text"] { width: 100%; }
 .modal-head h2 { font-size: 18px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .engine-choice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.engine-choice.two { grid-template-columns: repeat(2, 1fr); }
+.card-sub .badge.engine { font-size: 10.5px; padding: 0 6px; margin-right: 4px; vertical-align: 1px; }
 .engine-choice label {
   display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border-strong);
   border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s;
@@ -902,7 +904,7 @@ dialog.modal.wide { width: min(760px, calc(100vw - 32px)); }
   .upload { grid-template-columns: minmax(0, 1fr) 90px; }
   .upload .ustatus { grid-column: 1 / -1; }
   .conn-row { flex-direction: column; }
-  .engine-choice { grid-template-columns: 1fr; }
+  .engine-choice, .engine-choice.two { grid-template-columns: 1fr; }
   .page-header > .primary { width: 100%; }
   .stat .sub { white-space: normal; }
   .grid { grid-template-columns: 1fr; }

@@ -7,7 +7,7 @@ App Data stores the data of iPhone apps and websites on Heaven without putting a
 
 ## How it works
 
-1. **Create an app** on the dashboard's **Apps** page. Its name, for example `expenses`, is the **App ID**. Heaven gives it a private MongoDB database, `app_expenses`.
+1. **Create an app** on the dashboard's **Apps** page. Its name, for example `expenses`, is the **App ID**. Heaven gives it a private database, `app_expenses`, in [PostgreSQL or MongoDB](#postgresql-or-mongodb).
 2. **Each install registers once.** On first launch your app calls `register` and gets a secret key (`hv_...`). Save it in the Keychain (iOS) or `localStorage` (websites). Nobody needs an account.
 3. **The app reads and writes its documents** with the key: JSON objects in named collections, such as `expenses/2b9c...`. Every user only sees their own documents.
 4. **Other devices catch up** with [changes](#sync-between-devices): everything written or deleted since the last sync.
@@ -218,6 +218,7 @@ const heaven = heavenData("{{BASE_URL}}/data/v1/expenses");
 - **Collection** names are 1 to 64 letters, digits, `_` and `-`, starting with a letter, such as `expenses`.
 - **Ids** are 1 to 128 letters, digits and `_ . : -`. Make them on the device, for example a UUID, so a document can be saved offline and sent later without creating a duplicate.
 - **Field names** can't start with `$` or contain `.`, and documents can be nested at most 32 levels deep.
+- In a PostgreSQL app, text can't contain the character `\u0000` (`400`).
 
 ```swift tab="Swift"
 struct Expense: Codable {
@@ -406,11 +407,38 @@ Each app has its own limits, set on its page in the dashboard:
 
 Store files, such as receipt photos, in [file storage](storage.md) through your own backend, and keep only their paths in documents.
 
+## PostgreSQL or MongoDB
+
+When you create an app, choose where its data is kept. The app's code and the API are the same for both;
+only the database you browse and query on the dashboard differs.
+
+| | PostgreSQL | MongoDB |
+|---|---|---|
+| Documents are | Rows of the table `documents`, the app's JSON in a `jsonb` column | Documents of the collection `documents` |
+| Query them with | SQL in the **Query** tab | mongosh-style commands in the **Query** tab |
+| Chosen by default | In the dashboard's **New app** dialog | By the [Management API](management-api.md) when `engine` is left out |
+
+- You can't change an app's storage later. To move, create a new app and have the app save its data again.
+- Apps made before PostgreSQL was offered keep using MongoDB, unchanged. Each app is tagged **PostgreSQL** or
+  **MongoDB** on the Apps page.
+- PostgreSQL keeps the JSON values, not their exact text: keys come back in its own order (shorter names first),
+  which JSON doesn't care about.
+
 ## See the data
 
-**Browse data** on the app's page opens its MongoDB database in the dashboard. The **App view** lists the app's own collections, such as `expenses`, with their documents, users, fields and a preview, filtered by user if you like. Each document shows its fields as the app saved them, with `_id` (the document id) and `_owner` (the user).
+**Browse data** on the app's page opens its database in the dashboard. The **App view** lists the app's own collections, such as `expenses`, with their documents, users, fields and a preview, filtered by user if you like. Each document shows its fields as the app saved them, with `_id` (the document id) and `_owner` (the user).
 
-The **Raw view** shows how App Data stores them: every document of every user is in one MongoDB collection, `documents`, with the app's collection name in a `collection` field and the app's fields inside `data`. A second collection, `sequences`, counts each user's changes for [sync](#sync-between-devices). Query them in the **Query** tab, for example:
+The **Raw view** shows how App Data stores them: every document of every user is in one table or collection, `documents`, with the app's collection name in `collection` and the app's fields inside `data`. A second one, `sequences`, counts each user's changes for [sync](#sync-between-devices). Query them in the **Query** tab. In a PostgreSQL app:
+
+```sql
+SELECT key, data->>'note' AS note, (data->>'amount')::numeric AS amount
+FROM documents
+WHERE collection = 'expenses' AND NOT deleted
+ORDER BY updated_at DESC
+LIMIT 20;
+```
+
+In a MongoDB app:
 
 ```js
 db.documents.find({ collection: "expenses", deleted: false }).limit(20)

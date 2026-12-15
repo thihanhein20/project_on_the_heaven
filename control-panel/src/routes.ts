@@ -249,7 +249,7 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!db) return;
       try {
         const schema = await getSchema(db);
-        const app = db.engine === "mongo" ? await appUsingDatabase(db.id) : null;
+        const app = db.engine !== "redis" ? await appUsingDatabase(db.id) : null;
         if (app) {
           const users = can(req.principal!, "apps.view") ? await listAppUsers(app.id, 200, 0) : [];
           schema.app = {

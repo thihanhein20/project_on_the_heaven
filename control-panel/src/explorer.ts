@@ -304,6 +304,7 @@ function sampleColumns(sample: Document[]): Column[] {
  * fields inside `data` (from the most recently saved documents), as the App view shows them.
  */
 export function appTables(db: DatabaseRecord): Promise<AppTable[]> {
+  if (db.engine === "postgres") return pgAppTables(db);
   return withMongo(db, async (database) => {
     const docs = database.collection("documents");
     const [groups, samples] = await Promise.all([
@@ -322,14 +323,44 @@ export function appTables(db: DatabaseRecord): Promise<AppTable[]> {
     const sampleOf = new Map(samples.map((s) => [s._id as string, (s.sample as Document[]).filter((d) => d && typeof d === "object")]));
     return groups.map((g) => {
       // _id (the document id) and _owner come from App Data itself, as the App view's preview shows them.
-      const fields = sampleColumns(sampleOf.get(g._id) ?? []).filter((c) => c.name !== "_id" && c.name !== "_owner");
-      const own = (name: string, type: string, pk: boolean): Column => ({ name, type, nullable: false, default: null, pk, unique: pk, fk: null, presence: 100 });
-      return {
-        name: g._id as string, kind: "collection" as const, rows: g.rows as number, bytes: g.bytes as number, users: g.users as number,
-        columns: [own("_id", "string", true), own("_owner", "string", false), ...fields],
-      };
+      return appTable(g._id as string, g.rows as number, g.bytes as number, g.users as number, sampleOf.get(g._id) ?? []);
     });
   });
+}
+
+/** One of the app's collections: _id and _owner from App Data, then the app's fields from a sample. */
+function appTable(name: string, rows: number, bytes: number, users: number, sample: Document[]): AppTable {
+  // _id (the document id) and _owner come from App Data itself, as the App view's preview shows them.
+  const fields = sampleColumns(sample).filter((c) => c.name !== "_id" && c.name !== "_owner");
+  const own = (n: string, type: string, pk: boolean): Column => ({ name: n, type, nullable: false, default: null, pk, unique: pk, fk: null, presence: 100 });
+  return { name, kind: "collection", rows, bytes, users, columns: [own("_id", "string", true), own("_owner", "string", false), ...fields] };
+}
+
+/** The same for a PostgreSQL app: its rows in `documents`, with the app's JSON in the jsonb column `data`. */
+async function pgAppTables(db: DatabaseRecord): Promise<AppTable[]> {
+  const client = await pgClient(db);
+  try {
+    const [{ rows: groups }, { rows: samples }] = await Promise.all([
+      client.query(`
+        SELECT collection, count(*)::int AS rows, coalesce(sum(bytes), 0)::bigint AS bytes, count(DISTINCT owner)::int AS users
+        FROM documents WHERE NOT deleted GROUP BY collection ORDER BY collection LIMIT 1000`),
+      client.query(`
+        SELECT collection, data FROM (
+          SELECT collection, data, row_number() OVER (PARTITION BY collection ORDER BY updated_at DESC) AS n
+          FROM documents WHERE NOT deleted) s
+        WHERE n <= $1 ORDER BY collection, n`, [SAMPLE_DOCS]), // newest first, as in MongoDB
+    ]);
+    const sampleOf = new Map<string, Document[]>();
+    for (const r of samples) {
+      if (!r.data || typeof r.data !== "object") continue;
+      const list = sampleOf.get(r.collection) ?? [];
+      list.push(r.data);
+      sampleOf.set(r.collection, list);
+    }
+    return groups.map((g) => appTable(g.collection, g.rows, Number(g.bytes), g.users, sampleOf.get(g.collection) ?? []));
+  } finally {
+    await client.end().catch(() => {});
+  }
 }
 
 async function mongoSchema(db: DatabaseRecord): Promise<Schema> {
