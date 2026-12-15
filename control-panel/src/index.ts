@@ -9,6 +9,8 @@ import { migrateActivity, record, setActivityLogger } from "./activity.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { closeAppClients, migrateApps } from "./appdata.js";
 import { crossSiteCookieRequest } from "./auth.js";
+import { refreshProxies, startProxyRefresh, trustProxy } from "./client-ip.js";
+import { registerRateLimits } from "./rate-limit.js";
 import { readCertificate, startCertMonitor } from "./cert-monitor.js";
 import { setDbCertificate } from "./certificate.js";
 import { registerAuthRoutes } from "./auth-routes.js";
@@ -33,7 +35,8 @@ const VIEWER_CSP = [
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? "info" },
-  trustProxy: true, // behind Caddy
+  // Only Caddy may say who the client is (client-ip.ts).
+  trustProxy,
 });
 setActivityLogger(app.log);
 setPgLogger(app.log);
@@ -57,6 +60,10 @@ app.addHook("onSend", async (req, reply) => {
   }
 });
 
+// Know Caddy's address before the first request, so limits count the real client.
+await refreshProxies();
+const stopProxyRefresh = startProxyRefresh(app.log);
+registerRateLimits(app);
 await app.register(cookie);
 // Only the dashboard's own pages may change things with the login cookie (see crossSiteCookieRequest).
 app.addHook("onRequest", async (req, reply) => {
@@ -114,6 +121,7 @@ const shutdown = async () => {
   stopCpuMonitor();
   stopLinkSweeper();
   stopCertMonitor();
+  stopProxyRefresh();
   await app.close();
   await closeAppClients();
   await closeEngines();

@@ -13,6 +13,8 @@ const defaults: Record<string, string> = {
   MONGO_ROOT_PASSWORD: "unit",
   REDIS_PASSWORD: "unit",
   MAX_UPLOAD_MB: "1",
+  // No proxy to look up: tests say which address is the proxy (setTrustedProxies).
+  TRUSTED_PROXY: "",
 };
 for (const [k, v] of Object.entries(defaults)) process.env[k] ??= v;
 process.env.STORAGE_ROOT = mkdtempSync(join(tmpdir(), "heaven-unit-"));

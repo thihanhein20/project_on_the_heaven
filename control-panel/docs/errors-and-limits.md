@@ -39,7 +39,41 @@ Every error from the HTTP APIs is JSON with a message meant for people:
 | Signed links | 10 seconds to 7 days |
 | Wrong bucket keys | 30 per IP address in 15 minutes, then `429` |
 | Wrong server keys or passwords | 5 per IP address in 15 minutes, then `429` |
+| Requests | See [Request limits](#request-limits) |
 | Redis memory | Shared by all Redis databases, 128 MB by default. Writes fail with `OOM` when full |
+
+## Request limits
+
+Every request counts against the IP address it comes from, and also against the browser login or the key it
+uses. When one of them is over its limit, the request is refused with `429` and a `Retry-After` header (in
+seconds), and nothing is done:
+
+| Counted per | Requests a minute | Error |
+|---|---|---|
+| IP address | 1,200 | `Too many requests from this address: at most 1200 a minute. Try again in 12 seconds` |
+| IP address, without a login or key | 300 | `Too many requests without logging in from this address: …` |
+| Browser login (the dashboard's cookie) | 600 | `Too many requests from this browser: …` |
+| Key (the server key or a bucket key), from all addresses together | 1,200 | `Too many requests with this key: …` |
+
+- The counts slide over the last minute, so a short burst is fine as long as the minute's total stays below
+  the limit. Refused requests don't count.
+- [App Data](app-data.md) keys count only against their address here; each app has its own per-user
+  limit (see `429` there).
+- `GET /healthz` is never limited.
+- The first refusal for an address, login or key each minute is listed under **Activity**.
+- The address is the one that reached the server. Only the dashboard's own HTTPS proxy may say which
+  address a request came from; an `X-Forwarded-For` header sent by anyone else is ignored.
+- The server's owner can change each limit, or turn it off with `0`, with `RATE_LIMIT_PER_IP`,
+  `RATE_LIMIT_ANONYMOUS`, `RATE_LIMIT_PER_SESSION` and `RATE_LIMIT_PER_KEY` in `.env`. Many people
+  behind one address (an office or a mobile network) share its limit.
+
+In a script, wait for `Retry-After` seconds and then send the request again:
+
+```bash
+curl -s -o out.json -D headers.txt -w '%{http_code}' https://heaven.example.com/api/databases \
+  -H "Authorization: Bearer $HEAVEN_KEY"
+# 429 → sleep "$(grep -i '^retry-after:' headers.txt | tr -dc 0-9)" and try again
+```
 
 ## Query console limits
 
