@@ -689,7 +689,7 @@ describe("accounts, roles and permissions", () => {
     assert.equal((await d("DELETE", `/api/databases/${dbId}`, { confirm: dbName })).status, 403);
     assert.equal((await d("POST", `/api/databases/${dbId}/rotate-password`)).status, 403);
     assert.equal((await d("POST", "/api/databases", { name: `ci_nope_${RUN}`, engine: "postgres" })).status, 403);
-    for (const path of ["/api/team", "/api/system", "/api/activity"]) assert.equal((await d("GET", path)).status, 403, path);
+    for (const path of ["/api/team", "/api/system", "/api/system/containers", "/api/activity"]) assert.equal((await d("GET", path)).status, 403, path);
   });
 
   test("storage follows the role too", async () => {
@@ -911,8 +911,23 @@ describe("server resources", () => {
     assert.ok(memory.totalBytes > 0 && memory.availableBytes > 0);
   });
 
+  test("the containers that run Heaven, from the read-only Docker proxy", async () => {
+    const r = await admin("GET", "/api/system/containers");
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.available, true, r.body.reason);
+    const panel = r.body.containers.find((c: any) => c.project === "heaven" && c.service === "panel");
+    assert.ok(panel, `no panel in ${r.text.slice(0, 300)}`);
+    assert.equal(panel.state, "running");
+    assert.ok(panel.memory.usedBytes > 0 && panel.memory.limitBytes > 0);
+    assert.ok(typeof panel.cpuPct === "number" && panel.cpuPct >= 0 && panel.cpuPct <= 100);
+    assert.ok(r.body.containers.some((c: any) => c.service === "postgres" && c.state === "running"));
+    // Only Heaven's summary fields: none of Docker's environment variables (passwords), commands or mounts.
+    for (const secret of ["Env", "ADMIN_PASSWORD", "POSTGRES_PASSWORD", "Mounts", "Cmd"]) assert.ok(!r.text.includes(secret), secret);
+  });
+
   test("needs login", async () => {
     assert.equal((await call("GET", "/api/system")).status, 401);
+    assert.equal((await call("GET", "/api/system/containers")).status, 401);
   });
 });
 
@@ -1371,6 +1386,7 @@ describe("Monitoring API with a read-only account", () => {
     assert.equal(sys.status, 200, sys.text);
     assert.ok(sys.body.memory.totalBytes > 0);
     for (const k of ["measuredAt", "disk", "load", "cpus", "uptimeSeconds", "redis", "databases", "buckets", "lastBackup"]) assert.ok(k in sys.body, k);
+    assert.equal((await m("GET", "/api/system/containers")).status, 200);
 
     const act = await m("GET", "/api/activity?limit=5&filter=problems");
     assert.ok(Array.isArray(act.body.items));

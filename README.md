@@ -20,7 +20,8 @@ server (e.g. a DigitalOcean droplet), so no third-party database company is invo
 - **Latency monitor**: every database is checked every 30s. The dashboard shows current
   response time, 24h average and p95, uptime %, a chart, and recent failures.
 - **TLS** on database connections, **HTTPS** dashboard (Caddy + Let's Encrypt)
-- **Server page**: CPU (with a chart and a warning when it stays high), disk, memory, swap and Redis memory, plus how much space every database and
+- **Server page**: CPU (with a chart and a warning when it stays high), disk, memory, swap and Redis memory, every container on the
+  server with its state, CPU and memory (through a read-only Docker proxy), plus how much space every database and
   bucket uses. A banner warns on every page when the disk or Redis memory is nearly full.
 - **Activity history**: logins and wrong passwords, databases and buckets created or deleted,
   password and key changes, databases going down and coming back, backups and deploys.
@@ -232,14 +233,15 @@ test cases: a storage path that Heaven accepts can never leave its bucket, and t
 early, never flickers and never stays silent. CI checks the proofs and runs the real TypeScript against
 thousands of cases generated from the proven versions. See **[proofs/README.md](proofs/README.md)**.
 
-Each pull request is a release with a version and a nickname, like **v0.25.0 · Fog**. The dashboard shows
+Each pull request is a release with a version and a nickname, like **v0.26.0 · Gale**. The dashboard shows
 the running release at the bottom of the sidebar. The list and the rules are in **[docs/RELEASES.md](docs/RELEASES.md)**.
 
 ## How it's put together
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | All services: `certs` and `certs-watch` (the databases' TLS certificate), `postgres`, `mongo`, `redis`, `panel`, `caddy` |
+| `docker-compose.yml` | All services: `certs` and `certs-watch` (the databases' TLS certificate), `postgres`, `mongo`, `redis`, `panel`, `docker-proxy`, `caddy` |
+| `infra/docker-proxy/proxy.mjs` | The only holder of Docker's socket: answers one read-only question (which containers, and what they use) for the Server page |
 | `control-panel/src/` | TypeScript (Fastify) API + latency monitor |
 | `infra/certs/generate.sh` | Gives the databases Caddy's Let's Encrypt certificate (or a self-signed one) and copies each renewal |
 | `control-panel/src/engines/` | How databases/users are created, dropped and pinged for each engine |

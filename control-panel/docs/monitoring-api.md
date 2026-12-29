@@ -14,7 +14,7 @@ In the dashboard, as a super admin or admin:
    | Permission | Lets it read |
    |---|---|
    | Databases → **View** | Databases, their health, response times and connection details (passwords hidden) |
-   | Other → **Server page** | CPU, disk, memory, Redis memory and the size of every database and bucket |
+   | Other → **Server page** | CPU, disk, memory, Redis memory, the server's containers and the size of every database and bucket |
    | Other → **Activity** | The activity history, such as outages, logins and backups |
    | Storage → **View & download** | Buckets with their file count and size. **It also allows downloading their files** |
    | Apps → **View apps & users** | App Data apps with their users and usage |
@@ -81,6 +81,7 @@ databases = s.get(f"{heaven}/api/databases").json()
 | `GET` | `/api/databases/<id>/latency?hours=24` | Databases → View | [Response times over time](#response-times), 1 to 720 hours |
 | `GET` | `/api/system` | Server page | [CPU, disk, memory, Redis memory and sizes](#server) |
 | `GET` | `/api/system/cpu?hours=24` | Server page | [CPU use over time](#cpu), 1 to 744 hours |
+| `GET` | `/api/system/containers` | Server page | [Every container on the server](#containers): state, CPU and memory |
 | `GET` | `/api/activity?limit=50&filter=problems` | Activity | [Activity history](#activity), newest first |
 | `GET` | `/api/buckets` | Storage → View & download | Buckets with `usage: {files, bytes}` |
 | `GET` | `/api/apps` | Apps → View apps & users | App Data apps with `stats: {users, documents, bytes, activeDay}` |
@@ -162,6 +163,48 @@ At most about 240 points, each summarising the checks in its time slot.
   ]
 }
 ```
+
+### Containers
+
+`GET /api/system/containers` lists every container on the server, Heaven's first, measured when you ask (it takes a second or two, and the answer is reused for 5 seconds):
+
+```json
+{
+  "available": true,
+  "measuredAt": "2026-12-29T09:40:00.000Z",
+  "project": "heaven",
+  "containers": [
+    {
+      "id": "3f2a9c41b7de",
+      "name": "heaven-postgres-1",
+      "project": "heaven",
+      "service": "postgres",
+      "image": "postgres:17-alpine",
+      "state": "running",
+      "status": "Up 3 days (healthy)",
+      "health": "healthy",
+      "exitCode": null,
+      "restarts": 0,
+      "createdAt": "2026-12-26T08:00:00.000Z",
+      "startedAt": "2026-12-26T08:00:02.000Z",
+      "finishedAt": null,
+      "cpuPct": 1.4,
+      "memory": { "usedBytes": 61865984, "limitBytes": 2063597568 },
+      "network": { "rxBytes": 18874368, "txBytes": 25165824 },
+      "blockIo": { "readBytes": 4194304, "writeBytes": 104857600 },
+      "pids": 9
+    }
+  ]
+}
+```
+
+- **`project`** is `"heaven"` for Heaven's own containers. Others on the server, such as your own apps, are listed too.
+- **`state`** is `running`, `restarting`, `paused`, `exited`, `created` or `dead`. **`health`** is `healthy`, `unhealthy`, `starting` or `null` for a container without a health check. **`exitCode`** is set once a container has stopped: `certs` runs once at start and then shows `exited` with `0`, which is normal.
+- **`restarts`** counts how often Docker restarted the container after it stopped. A number that keeps growing means it keeps crashing.
+- **`cpuPct`** is the container's share of the whole server's CPU over about a second, so the containers add up to roughly the server's CPU. **`memory.usedBytes`** leaves out file cache the system can free at any time, like `docker stats`. **`limitBytes`** is the server's memory unless the container has a limit of its own. `network` and `blockIo` count since the container started. All of these are `null` for a container that isn't running.
+- **`available` is `false`**, with a `reason`, when the list is turned off (`DOCKER_PROXY_URL=` in `.env`) or the Docker proxy isn't running.
+
+The dashboard never talks to Docker itself. A small `docker-proxy` container holds Docker's socket and answers only this one read-only question, on a network that only the dashboard joins. It can't start, stop or exec anything, and environment variables, commands and mounts never leave it.
 
 ### Activity
 

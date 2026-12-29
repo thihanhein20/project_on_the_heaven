@@ -92,6 +92,11 @@ export const config = {
   activityRetentionDays: int("ACTIVITY_RETENTION_DAYS", 180),
   /** How often database/bucket sizes and server disk/memory are measured. */
   sizeIntervalSeconds: int("SIZE_INTERVAL_SECONDS", 300),
+  /**
+   * The read-only Docker proxy (infra/docker-proxy) that lists the server's containers for the Server page.
+   * Empty: no containers section (for example when the dashboard runs outside Docker).
+   */
+  dockerProxyUrl: (process.env.DOCKER_PROXY_URL ?? "").replace(/\/+$/, ""),
 };
 
 export type Config = typeof config;
