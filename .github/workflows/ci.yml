@@ -127,8 +127,8 @@ jobs:
           # Pick up Caddy's certificate within seconds instead of minutes.
           echo "CERT_CHECK_SECONDS=3" >> .env
 
-      - name: Build and start Heaven (Postgres, MongoDB, panel)
-        run: docker compose up -d --build postgres mongo panel
+      - name: Build and start Heaven (Postgres, MongoDB, panel, Docker proxy)
+        run: docker compose up -d --build postgres mongo panel docker-proxy
 
       - name: Wait until the panel is healthy
         run: |

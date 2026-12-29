@@ -179,7 +179,7 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     assert.equal(await page.locator("#d-tabs a.is-off").count(), 0);
   });
 
-  step("server page: CPU, disk, memory and the size of each database", async () => {
+  step("server page: CPU, disk, memory, containers and the size of each database", async () => {
     await page.click('.tabs a[href="#server"]');
     await page.locator("#sv-stats .stat .meter").first().waitFor();
     await page.click("#sv-refresh");
@@ -190,6 +190,10 @@ INSERT INTO books (author_id, title) VALUES (1, 'Heaven');`);
     await page.locator("#sv-cpu-chart svg, #sv-cpu-chart p").first().waitFor();
     await page.click('#sv-cpu-range [data-hours="1"]');
     await page.locator('#sv-cpu-range [data-hours="1"].active').waitFor();
+    // Containers: Heaven's own, each with its state, CPU and memory.
+    await page.locator('.ct-row[data-service="panel"]').waitFor(); // "Starting" for up to 30 s after a restart
+    assert.match((await page.textContent('.ct-row[data-service="postgres"]')) ?? "", /Running[\s\S]*CPU[\s\S]*\d[\s\S]*Memory[\s\S]*\d+(\.\d)? (KB|MB|GB)/);
+    assert.match((await page.textContent("#sv-ct-note")) ?? "", /\d+ of \d+ running/);
   });
 
   step("activity page lists what just happened, and filters problems", async () => {

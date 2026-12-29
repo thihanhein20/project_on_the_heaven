@@ -53,6 +53,92 @@ export async function showServer(fresh = false) {
     $("sv-error").textContent = err.message;
   }
   void loadCpuChart();
+  void loadContainers();
+}
+
+// ---------------- containers ----------------
+
+const cap = (w) => (w ? w[0].toUpperCase() + w.slice(1) : "");
+
+/** [pill class, word] for a container: an icon and a word, never color alone. */
+export function containerState(c) {
+  if (c.state === "running") {
+    if (c.health === "unhealthy") return ["down", "Unhealthy"];
+    if (c.health === "starting") return ["slow", "Starting"];
+    return ["up", "Running"];
+  }
+  if (c.state === "restarting") return ["down", "Restarting"];
+  if (c.state === "paused") return ["paused", "Paused"];
+  if (c.state === "exited") return c.exitCode === 0 ? ["paused", "Finished"] : ["down", `Exited (${c.exitCode ?? "?"})`];
+  if (c.state === "dead") return ["down", "Dead"];
+  return ["slow", cap(c.state)];
+}
+
+/** "Up 3 days (healthy)" → "Up 3 days": the health is already in the pill. */
+const uptime = (status) => (status ?? "").replace(/\s*\((healthy|unhealthy|health: starting)\)\s*$/i, "");
+
+function miniMeter(kind, label, value, pct, title = "") {
+  const p = Math.max(0, Math.min(100, pct ?? 0));
+  const level = p >= 90 ? "critical" : p >= 70 ? "warn" : "ok";
+  return `<span class="ct-metric ${kind}"${title ? ` title="${esc(title)}"` : ""}><span class="ct-m-head"><small>${label}</small><b>${value}</b></span>` +
+    `<span class="meter" data-level="${level}"><span style="width:${p}%"></span></span></span>`;
+}
+
+function containerRow(c) {
+  const [cls, word] = containerState(c);
+  const ours = c.project === lastContainers?.project;
+  const title = ours && c.service ? c.service : c.name;
+  // An image built without a name shows as a long sha256 id: the first 12 characters are enough to tell it apart.
+  const image = c.image?.replace(/^sha256:([a-f0-9]{12})[a-f0-9]+$/, "$1");
+  const bits = [image && image !== title ? image : null, uptime(c.status) || null];
+  if (c.restarts > 0) bits.push(`restarted ${c.restarts}×`);
+  const io = [];
+  if (c.network) io.push(`Network: ${fmtBytes(c.network.rxBytes)} in, ${fmtBytes(c.network.txBytes)} out`);
+  if (c.blockIo) io.push(`Disk: ${fmtBytes(c.blockIo.readBytes)} read, ${fmtBytes(c.blockIo.writeBytes)} written`);
+  if (c.pids != null) io.push(`${c.pids} process${c.pids === 1 ? "" : "es"}`);
+  const running = c.state === "running";
+  const cpu = running && c.cpuPct != null
+    ? miniMeter("ct-cpu", "CPU", `${c.cpuPct < 10 ? c.cpuPct.toFixed(1) : Math.round(c.cpuPct)}%`, c.cpuPct, "Share of the whole server's CPU")
+    : `<span class="ct-metric ct-cpu muted"><span class="ct-m-head"><small>CPU</small><b>–</b></span></span>`;
+  const m = c.memory;
+  const mem = running && m
+    ? miniMeter("ct-mem", "Memory", fmtBytes(m.usedBytes), m.limitBytes ? (m.usedBytes / m.limitBytes) * 100 : 0,
+      m.limitBytes ? `${fmtBytes(m.usedBytes)} of ${fmtBytes(m.limitBytes)}${ours && c.service === "docker-proxy" ? " (its own limit)" : ""}` : "")
+    : `<span class="ct-metric ct-mem muted"><span class="ct-m-head"><small>Memory</small><b>–</b></span></span>`;
+  return `<div class="ct-row" data-state="${esc(c.state)}" data-service="${esc(c.service ?? "")}">
+    <span class="engine-mark sm ct-mark"><svg class="ic"><use href="#i-box"/></svg></span>
+    <span class="u-name"><b>${esc(title)}</b><small${io.length ? ` title="${esc(io.join(" · "))}"` : ""}>${esc(bits.filter(Boolean).join(" · "))}</small></span>
+    <span class="ct-state"><span class="status ${cls}">${esc(word)}</span></span>
+    ${cpu}${mem}
+  </div>`;
+}
+
+let lastContainers = null;
+
+async function loadContainers() {
+  const box = $("sv-containers");
+  try {
+    const r = await api("/api/system/containers");
+    if (!r.available) {
+      lastContainers = null;
+      box.innerHTML = `<p class="muted pad">${esc(r.reason)} Until then, on the server: <code>docker stats</code>.</p>`;
+      $("sv-ct-note").textContent = "";
+      return;
+    }
+    lastContainers = r;
+    const ours = r.containers.filter((c) => c.project === r.project);
+    const others = r.containers.filter((c) => c.project !== r.project);
+    const group = (name, list) => list.length ? `<div class="ct-group">${esc(name)}</div>${list.map(containerRow).join("")}` : "";
+    box.innerHTML = r.containers.length
+      ? group("Heaven", ours) + group("Other containers on this server", others)
+      : `<p class="muted pad">No containers.</p>`;
+    const running = r.containers.filter((c) => c.state === "running");
+    const cpu = running.reduce((n, c) => n + (c.cpuPct ?? 0), 0);
+    const mem = running.reduce((n, c) => n + (c.memory?.usedBytes ?? 0), 0);
+    $("sv-ct-note").textContent = `${running.length} of ${r.containers.length} running · ${Math.round(cpu)}% CPU · ${fmtBytes(mem)} memory · measured ${ago(r.measuredAt)}`;
+  } catch (err) {
+    box.innerHTML = `<p class="error pad">${esc(err.message)}</p>`;
+  }
 }
 
 // ---------------- CPU chart ----------------

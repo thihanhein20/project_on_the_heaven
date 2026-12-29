@@ -15,6 +15,19 @@ bottom of the sidebar (and in **Your account** on phones), so you can tell which
 
 CI fails a pull request that doesn't change the version and nickname, or whose notes don't match.
 
+## v0.26.0 · Gale
+
+**The Server page lists every container on the server, with what each one uses.**
+
+- A new **Containers** section: each container's state (running, healthy, restarting, exited…), uptime, restarts,
+  CPU share and memory, with network and disk totals on hover. Heaven's own containers come first, then any others
+  on the droplet. Also in the API: `GET /api/system/containers` (Server page permission).
+- The dashboard never touches Docker itself. A new `docker-proxy` container is the only holder of Docker's socket
+  and answers one fixed, read-only question. It can't start, stop or exec anything, and environment variables
+  (passwords), commands and mounts never leave it. It sits on its own internal network that only the dashboard
+  joins (not `heaven_net`), with a read-only filesystem, no capabilities and a 64 MB memory cap.
+- Turn the list off with `DOCKER_PROXY_URL=` in `.env`.
+
 ## v0.25.0 · Fog
 
 **Apps can keep their data in PostgreSQL.**

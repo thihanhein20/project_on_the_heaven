@@ -188,6 +188,8 @@ services:
       RATE_LIMIT_ANONYMOUS: ${RATE_LIMIT_ANONYMOUS:-300}
       RATE_LIMIT_PER_SESSION: ${RATE_LIMIT_PER_SESSION:-600}
       RATE_LIMIT_PER_KEY: ${RATE_LIMIT_PER_KEY:-1200}
+      # The Server page's container list. Leave it empty to turn the list off.
+      DOCKER_PROXY_URL: ${DOCKER_PROXY_URL-http://docker-proxy:2375}
     volumes:
       - files:/data/files
       # Which certificate the databases use (not the keys): for connection strings and loading renewals.
@@ -195,7 +197,32 @@ services:
     ports:
       # Only on the server itself; reach it through Caddy (HTTPS) or an SSH tunnel.
       - "127.0.0.1:8080:8080"
-    networks: [heaven_net]
+    networks: [heaven_net, docker_api]
+
+  # Lists the containers and what each one uses, for the dashboard's Server page. It holds Docker's socket, which
+  # is as powerful as root, so it answers one fixed read-only question (infra/docker-proxy/proxy.mjs) and sits on
+  # a network of its own that only the dashboard joins: not heaven_net, where your own apps can be.
+  docker-proxy:
+    logging: *logging
+    image: node:22-alpine
+    restart: unless-stopped
+    command: ["node", "/proxy/proxy.mjs"]
+    environment:
+      PORT: "2375"
+    volumes:
+      # The folder, not the file: a deploy replaces proxy.mjs, and a file mount would keep showing the old one.
+      - ./infra/docker-proxy:/proxy:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2375/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [docker_api]
 
   caddy:
     logging: *logging
@@ -229,3 +256,6 @@ networks:
     # Fixed name so your own apps' docker-compose files can join it:
     #   networks: { heaven_net: { external: true } }
     name: heaven_net
+  # Only the dashboard and the Docker proxy; no way out to the internet.
+  docker_api:
+    internal: true

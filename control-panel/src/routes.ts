@@ -25,6 +25,7 @@ import {
 } from "./meta.js";
 import { checkDatabase, forgetHealth } from "./monitor.js";
 import { cpuNow, cpuSeries } from "./cpu.js";
+import { listContainers } from "./containers.js";
 import { cachedSnapshot, getSnapshot } from "./system.js";
 
 const engineLabel = { postgres: "PostgreSQL", mongo: "MongoDB", redis: "Redis" } as const;
@@ -347,5 +348,7 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 31) return reply.code(400).send({ error: "hours must be a whole number from 1 to 744" });
       return { hours, now: cpuNow(), points: await cpuSeries(hours) };
     });
+
+    api.get("/api/system/containers", { preHandler: need("server.view") }, async () => listContainers());
   });
 }
